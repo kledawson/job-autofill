@@ -30,7 +30,7 @@ import { getSettings, updateSettings, type PublicSettings } from '@/lib/settings
 import { appendApplication, SHEET_COLUMNS, parseSheetUrl, sheetTabId, testSheetConnection, sheetsConfigured } from '@/lib/sheets';
 import { connectDoc, docsConfigured, parseDocsUrl, replaceDocText } from '@/lib/google-docs';
 import type { Application, StoredFile } from '@/lib/types';
-import { formatLocation, formatPay, normalizeWorkMode, WORK_MODELS } from '@/lib/job-details';
+import { formatLocation, formatPay, normalizeWorkMode, postingName, WORK_MODELS } from '@/lib/job-details';
 import { proposeConfirmedProfileUpdate } from '@/lib/profile-learning';
 import { questionMeaning, sameMeaning } from '@/lib/answer-semantics';
 
@@ -796,9 +796,9 @@ const handlers: Handlers = {
     const key = jobKey(req.url);
     const existing = await db.applications.where('jobKey').equals(key).last();
     if (run?.id && sender.tab?.id !== undefined) await bindSubmissionTab(sender.tab.id, run.id);
-    const patch = { submitIntentAt: undefined, submissionIssue: undefined, presetId: preset?.id, presetName: preset?.name, presetRevision: preset?.revision, resumeName: run?.context.resume?.name, runId: run?.id, company: req.company, role: req.role, tabId: sender.tab?.id, url: req.url, frameId: sender.frameId ?? 0, topUrl: sender.tab?.url, reviewFields: [], fieldFeedback: [], memoryQuestions: [], pageCleared: undefined, fillStartedAt: Date.now() };
+    const patch = { submitIntentAt: undefined, submissionIssue: undefined, presetId: preset?.id, presetName: preset?.name, presetRevision: preset?.revision, resumeName: run?.context.resume?.name, runId: run?.id, company: postingName(req.company), role: postingName(req.role), tabId: sender.tab?.id, url: req.url, frameId: sender.frameId ?? 0, topUrl: sender.tab?.url, reviewFields: [], fieldFeedback: [], memoryQuestions: [], pageCleared: undefined, fillStartedAt: Date.now() };
     if (existing?.id && existing.status !== 'Submitted') {
-      await db.applications.update(existing.id, { ...patch, status: 'Filling' });
+      await db.applications.update(existing.id, { ...patch, ...Object.fromEntries((existing.editedDetails ?? []).map(field => [field, existing[field] ?? ''])), status: 'Filling' });
       if (run?.context.queue && req.runId) await queueStarted(req.runId, sender, existing.id);
       return { applicationId: existing.id };
     }
@@ -852,23 +852,27 @@ const handlers: Handlers = {
         for (const m of valid) await db.rememberedMappings.update(m.id, { lastUsed: Date.now() });
       });
     }
-    await db.applications.update(app.id, {
-      company: req.company || app.company,
-      role: req.role || app.role,
-      filledCount: req.filledCount,
-      aiAnswers: req.aiAnswers,
-      missingCount: req.missingLabels.length,
-      missingLabels: req.missingLabels,
-      missingQuestions,
-      reviewFields,
-      fieldFeedback,
-      memoryQuestions,
-      ...(jobDescription ? { jobDescription } : {}),
-      ...(typeof req.postingUrl === 'string' && /^https:\/\//.test(req.postingUrl) ? { postingUrl: req.postingUrl.slice(0, 2000) } : {}),
-      location: (typeof req.location === 'string' && formatLocation(req.location)) || app.location,
-      workMode: WORK_MODELS.find((m) => m === req.workMode) ?? app.workMode,
-      basePay: (typeof req.basePay === 'string' && req.basePay.trim().length <= 60 && req.basePay.trim()) || app.basePay,
-      ...(first ? { status: 'Ready for review' as const, filledAt: Date.now() } : {}),
+    await db.transaction('rw', db.applications, async () => {
+      const latest = await db.applications.get(app.id!);
+      if (!latest) return;
+      await db.applications.update(app.id!, {
+        company: latest.editedDetails?.includes('company') ? latest.company : postingName(req.company) || postingName(latest.company),
+        role: latest.editedDetails?.includes('role') ? latest.role : postingName(req.role) || postingName(latest.role),
+        filledCount: req.filledCount,
+        aiAnswers: req.aiAnswers,
+        missingCount: req.missingLabels.length,
+        missingLabels: req.missingLabels,
+        missingQuestions,
+        reviewFields,
+        fieldFeedback,
+        memoryQuestions,
+        ...(jobDescription ? { jobDescription } : {}),
+        ...(typeof req.postingUrl === 'string' && /^https:\/\//.test(req.postingUrl) ? { postingUrl: req.postingUrl.slice(0, 2000) } : {}),
+        location: latest.editedDetails?.includes('location') ? latest.location : (typeof req.location === 'string' && formatLocation(req.location)) || formatLocation(latest.location ?? ''),
+        workMode: WORK_MODELS.find((m) => m === req.workMode) ?? app.workMode,
+        basePay: (typeof req.basePay === 'string' && req.basePay.trim().length <= 60 && req.basePay.trim()) || app.basePay,
+        ...(first ? { status: 'Ready for review' as const, filledAt: Date.now() } : {}),
+      });
     });
     const updated = (await db.applications.get(app.id))!;
     if (first) {
@@ -1025,6 +1029,26 @@ const handlers: Handlers = {
   },
   async closeSubmittedTab({ applicationId }, sender) { requireExtensionPage(sender); await closeSubmittedTab(applicationId); return { ok: true }; },
 
+  async updateApplicationDetail({ applicationId, field, value }, sender) {
+    requireExtensionPage(sender);
+    if (!Number.isSafeInteger(applicationId) || applicationId < 1 || !['role', 'company', 'location'].includes(field) || typeof value !== 'string') {
+      return { ok: false, error: 'Invalid application detail.' };
+    }
+    const cleaned = postingName(value);
+    if ((!cleaned && (field !== 'location' || value.trim())) || value.trim().length > 160) {
+      return { ok: false, error: 'Enter a valid name or location.' };
+    }
+    return db.transaction('rw', db.applications, async () => {
+      const app = await db.applications.get(applicationId);
+      if (!app) return { ok: false as const, error: 'Application no longer exists.' };
+      await db.applications.update(applicationId, {
+        ...(field === 'role' ? { role: cleaned } : field === 'company' ? { company: cleaned } : { location: cleaned }),
+        editedDetails: [...new Set([...(app.editedDetails ?? []), field])],
+      });
+      return { ok: true as const };
+    });
+  },
+
   async deleteApplication({ applicationId }, sender) {
     if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('/'))) return { ok: false, error: 'Only the side panel can delete applications.' };
     await db.applications.delete(applicationId);
@@ -1053,9 +1077,9 @@ const handlers: Handlers = {
     const existing = await db.applications.where('jobKey').equals(key).last();
     const { read, why } = await readOpenPosting(key, parsed.href);
     const details = {
-      company: read?.company || existing?.company || parsed.hostname.replace(/^www\./, ''),
-      role: read?.role || existing?.role || '',
-      location: (read?.location && formatLocation(read.location)) || existing?.location,
+      company: existing?.editedDetails?.includes('company') ? existing.company : postingName(read?.company) || existing?.company || parsed.hostname.replace(/^www\./, ''),
+      role: existing?.editedDetails?.includes('role') ? existing.role : postingName(read?.role) || existing?.role || '',
+      location: existing?.editedDetails?.includes('location') ? existing.location : (read?.location && formatLocation(read.location)) || existing?.location,
       workMode: WORK_MODELS.find((m) => m === read?.workMode) ?? existing?.workMode,
       basePay: (read?.pay && read.pay.length <= 60 && read.pay) || existing?.basePay,
     };
