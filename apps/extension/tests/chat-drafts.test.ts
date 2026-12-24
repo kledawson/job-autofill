@@ -227,6 +227,19 @@ describe('chat provider settings', () => {
 });
 
 describe('several free responses in one prompt', () => {
+  it('includes each candidate’s guidance and uses word limits without a fallback character cap', () => {
+    const prompt = renderBatchPrompt('Q: {question}\nLimit {characterLimit}', [
+      { question: 'Favorite language?', characterLimit: 600, overrideWordLimit: 200, wordOnly: true, guidance: 'Python is easy to use for machine learning.' },
+      { question: 'Why this role?', characterLimit: 800, guidance: 'Discuss my interest in tools.' },
+    ], { company: 'Fictional Co', role: 'Engineer', jobDescription: '' }, sampleProfile());
+    expect(prompt).toContain('1. Python is easy to use for machine learning.');
+    expect(prompt).toContain('2. Discuss my interest in tools.');
+    expect(prompt).toContain('1. Use the word limit below; no character cap.');
+    expect(prompt).toContain('1. 200 words maximum');
+    expect(prompt).toContain('2. 800 characters maximum');
+    expect(prompt).not.toContain('600 characters maximum');
+  });
+
   it('numbers the questions with their limits inside the person’s template and asks for marked answers', () => {
     const prompt = renderBatchPrompt('Q:\n{question}\nJob: {jobDescription}\nLimit {characterLimit}', [
       { question: 'Why Fictional Co?', characterLimit: 1500 }, { question: 'Describe a project.', characterLimit: 600 },
