@@ -214,6 +214,8 @@ export interface Application {
   fillStartedAt?: number;
   company: string;
   role: string;
+  /** Fields explicitly edited in the sidebar survive subsequent autofill. */
+  editedDetails?: ('role' | 'company' | 'location')[];
   platform: Platform;
   status: ApplicationStatus;
   tabId?: number;
