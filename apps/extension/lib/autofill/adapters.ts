@@ -1,7 +1,7 @@
 import type { Platform, Profile } from '../types';
 import type { AdapterKeys } from './classify';
 import { addEntries } from './entries';
-import { findJobPosting, formatLocation } from '../job-details';
+import { findJobPosting, formatLocation, postingName } from '../job-details';
 
 export interface JobInfo {
   company: string;
@@ -80,7 +80,7 @@ const greenhouse: Adapter = {
   jobInfo(doc) {
     // "Job Application for Commercial Policy Lead at Northwind"
     const m = /^Job Application for (.+) at (.+)$/.exec(doc.title.trim());
-    const role = text(doc, '.job__title h1, h1.app-title, .app-title, h1') || m?.[1] || '';
+    const role = Array.from(doc.querySelectorAll('.job__title h1, h1.app-title, .app-title, h1')).map(el => postingName(el.textContent)).find(Boolean) || postingName(m?.[1]);
     const company =
       m?.[2] ||
       text(doc, '.company-name').replace(/^at\s+/i, '') ||
@@ -113,7 +113,7 @@ const lever: Adapter = {
   jobInfo(doc) {
     // "Contoso Labs - Administrative Business Partner"
     const [titleCompany, ...rest] = doc.title.split(' - ');
-    const role = text(doc, '.posting-headline h2, .posting-header h2') || rest.join(' - ').trim();
+    const role = postingName(text(doc, '.posting-headline h2, .posting-header h2')) || postingName(rest.join(' - '));
     const [org = '', jobId = ''] = doc.location.pathname.split('/').filter(Boolean);
     const company =
       titleCompany?.trim() ||
@@ -161,7 +161,7 @@ const ashby: Adapter = {
     const m = /^(.+) @ (.+)$/.exec(doc.title.trim());
     const [org = '', jobId = ''] = doc.location.pathname.split('/').filter(Boolean);
     return {
-      role: m?.[1] || text(doc, 'h1'),
+      role: postingName(m?.[1]) || shortHeading(doc),
       company: m?.[2] || org,
       description: longText(doc, '[class*="descriptionText"], .ashby-job-posting-description'),
       remote: { platform: 'ashby', org, jobId },
@@ -204,8 +204,7 @@ function companyFromHost(host: string): string {
 }
 
 function shortHeading(doc: Document): string {
-  const h1 = text(doc, 'h1');
-  return h1.length > 0 && h1.length < 120 ? h1 : '';
+  return Array.from(doc.querySelectorAll('h1')).map(el => postingName(el.textContent)).find(h => h && h.length < 120) ?? '';
 }
 
 /** Job boards and applicant tracking systems: they host the posting but are not the employer. */
@@ -252,7 +251,7 @@ export function splitTitle(title: string): { role: string; company: string } {
   const at = /^(.+?)\s+at\s+(.+)$/i.exec(first);
   if (at && employerName(at[2]!)) return { role: at[1]!.trim(), company: employerName(at[2]!) };
   const company = parts.slice(1).reverse().map(employerName).find(Boolean) ?? '';
-  return { role: first, company };
+  return { role: postingName(first), company };
 }
 
 const PLACE = /^[A-Z][\p{L} .'-]+(, [A-Z][\p{L} .'-]+){1,2}$/u;
@@ -274,7 +273,7 @@ function handshakeInfo(doc: Document): JobInfo | null {
   if (!/(^|\.)joinhandshake\.com$/.test(doc.location.hostname)) return null;
   const root = doc.querySelector<HTMLElement>('[data-hook="job-details-page"]');
   const fromTitle = splitTitle(doc.title);
-  const role = (root && text(root, 'h1')) || fromTitle.role;
+  const role = (root && postingName(text(root, 'h1'))) || postingName(fromTitle.role);
   const description = root ? (root.innerText ?? root.textContent ?? '').trim().slice(0, 8000) : '';
   // Short leaf text such as "Austin, TX" or "Remote" near the top of the posting.
   const place = root
@@ -320,7 +319,7 @@ const other: Adapter = {
     // A site name like "Handshake" names the job board, not the employer, so it never counts as the company.
     const company = data?.company || titleCompany || employerName(meta(doc, 'og:site_name')) || companyFromHost(doc.location.hostname);
     return {
-      role: data?.title || shortHeading(doc) || fromTitle.role || meta(doc, 'og:title') || title,
+      role: postingName(data?.title) || shortHeading(doc) || postingName(fromTitle.role) || postingName(meta(doc, 'og:title')) || postingName(title),
       company,
       description,
       location: placeAfterTitle(doc) || undefined,
@@ -407,7 +406,7 @@ const workday: Adapter = {
     const segments = posting?.jobPath.split('/') ?? [];
     return {
       location: segments.length > 1 ? workdayLocation(segments[0]!) : '',
-      role: text(doc, '[data-automation-id="jobPostingHeader"]') || fromPath || shortHeading(doc),
+      role: postingName(text(doc, '[data-automation-id="jobPostingHeader"]')) || postingName(fromPath) || shortHeading(doc),
       company: employerName(meta(doc, 'og:site_name')) || (tenant ? tenant.charAt(0).toUpperCase() + tenant.slice(1) : ''),
       description: longText(doc, '[data-automation-id="jobPostingDescription"]'),
     };
@@ -429,4 +428,21 @@ const workday: Adapter = {
   },
 };
 
-export const ADAPTERS: Record<Platform, Adapter> = { greenhouse, lever, ashby, workday, other };
+// Prefer a valid JobPosting title and reject navigation text from every adapter.
+function normalizeAdapter(adapter: Adapter): Adapter {
+  return { ...adapter, jobInfo(doc) {
+    const info = adapter.jobInfo(doc);
+    const job = findJobPosting(doc);
+    const org = job?.hiringOrganization;
+    return {
+      ...info,
+      role: postingName(job?.title) || postingName(info.role),
+      company: postingName(typeof org === 'string' ? org : org?.name) || postingName(info.company),
+      location: formatLocation(info.location ?? '') || undefined,
+    };
+  } };
+}
+export const ADAPTERS: Record<Platform, Adapter> = {
+  greenhouse: normalizeAdapter(greenhouse), lever: normalizeAdapter(lever), ashby: normalizeAdapter(ashby),
+  workday: normalizeAdapter(workday), other: normalizeAdapter(other),
+};
