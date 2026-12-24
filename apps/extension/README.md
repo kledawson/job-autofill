@@ -359,7 +359,7 @@ your layout. **Settings → Sidebar** has checkboxes for Queue, Review & remembe
 Presets and Applications. Setup starts hidden. Hiding a category preserves
 its drafts and data; running queues continue. Manual filling on another tab can run while the queue fills.
 
-Drag a dotted handle to reorder sections, or click it for Move up/down buttons; keyboard Up/Down arrows work on a focused handle. **Reset order** restores the default order without closing sections or losing drafts.
+Drag a dotted handle to reorder sections, or click it for Move up/down buttons; keyboard Up/Down arrows work on a focused handle. Click an application’s position, company or location to edit it in place. Press Enter or click elsewhere to save, or press Escape to cancel. The posting link beside the position opens the original page. Saved edits are kept when the application is filled again.
 
 Profile and integrations stay in Settings; the optional Setup & connections category offers quick links and status. Unfinished onboarding offers **Continue setup** within Fill. Your pasted link draft and batch size survive reopening the panel.
 
