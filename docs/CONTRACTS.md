@@ -344,7 +344,10 @@ markSubmitted, retrySheet and closeSubmittedTab require trusted extension pages 
   provider's display name; queue snapshots omit it and each attempt reads the current setting.
 - `FieldFeedback.draft` is optional and only `true`: an empty text/textarea free response, offered for
   drafting whenever a chat website is chosen. Older records without it remain valid.
-- `startChatDraft({applicationId, tokens})` (1–20 distinct tokens; more than one builds one numbered prompt),
+- `startChatDraft({applicationId, tokens, characterLimits?, wordLimits?, minCharacterLimits?, minWordLimits?})`
+  (1–20 distinct tokens; more than one builds one numbered prompt). Per-question limits are validated;
+  detected form character/word maximums and explicit word ranges seed the side-panel controls, and optional minimums and overrides
+  are included in the prompt and enforced before a pasted answer is applied.
   `openChatDraft({draftId})`, `useChatAnswer({draftId, answers: [{token, answer}]})` → `{results: [{token, ok, note}]}`
   and `cancelChatDraft({draftId})` accept trusted extension pages only. Start requires a Ready for review
   application on its unchanged tab and a `draft` feedback token; use requires the same application and tab
