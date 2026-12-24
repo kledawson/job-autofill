@@ -375,9 +375,9 @@ export default function SidePanel() {
   );
 }
 
-function Stat({ value, label, color }: { value: number; label: string; color: string }) {
+function Stat({ value, label, color, className }: { value: number; label: string; color: string; className?: string }) {
   return (
-    <div className="rounded-lg bg-slate-50 px-2 py-2">
+    <div className={cx("rounded-lg bg-slate-50 px-2 py-2", className)}>
       <p className={cx('text-lg font-semibold', color)}>{value}</p>
       <p className="text-xs text-slate-500">{label}</p>
     </div>
@@ -406,24 +406,28 @@ function ApplicationSummary({ app, pageStatus, sheetUrl, queueItem, queueEntry, 
   const [busy, setBusy] = useState(false);
   const workflow = applicationWorkflow(app, queueItem);
   const attentionCount = needReviewCount(app);
+  const optionalCount = app.fieldFeedback?.filter(field => field.status === 'optional').length ?? 0;
   return (
     <div className="space-y-2">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <EditableApplicationDetail applicationId={app.id} field="role" value={app.role} />
-          <EditableApplicationDetail applicationId={app.id} field="company" value={app.company} />
-          <EditableApplicationDetail applicationId={app.id} field="location" value={app.location} />
+      <div className="relative">
+        <div className="w-full min-w-0">
+          <div className="pr-24"><EditableApplicationDetail applicationId={app.id} field="role" value={app.role} /></div>
+          <div className="flex w-full min-w-0 items-center justify-between gap-2">
+            <EditableApplicationDetail applicationId={app.id} field="company" value={app.company} />
+            <div className="shrink-0 text-right text-slate-500"><EditableApplicationDetail applicationId={app.id} field="location" value={app.location} /></div>
+          </div>
         </div>
-        <span className={cx('inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', workflow.writing ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-700')}>{workflow.title}</span>
+        <span className={cx('absolute right-0 top-0 inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', workflow.writing ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-700')}>{workflow.title}</span>
       </div>
 
       {/* The pill already names the status, so a matching title is left out. */}
       {workflow.writing && pageStatus?.tone === 'working' && <PageStatusBox status={pageStatus} hideTitle={pageStatus.title === app.status} />}
       {!workflow.writing && (
-        <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="grid grid-cols-2 gap-2 text-center">
           <Stat value={app.filledCount} label="Autofilled" color="text-green-700" />
+          <Stat value={attentionCount} label="Needs Review" color="text-red-700" />
+          <Stat value={optionalCount} label="Optional" color="text-amber-600" />
           <Stat value={app.aiAnswers} label="AI-written" color="text-blue-700" />
-          <Stat value={attentionCount} label="Need review" color={attentionCount ? 'text-red-700' : 'text-slate-400'} />
         </div>
       )}
       {!workflow.writing && app.status === 'Ready for review' && <NeedsAnswerList app={app} chat={chat} disabled={busy} onOpenCoverLetter={onOpenCoverLetter} />}
