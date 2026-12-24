@@ -300,8 +300,8 @@ test('drag and keyboard section ordering preserve live drafts, open sections and
   await expect(panel.getByLabel('Job links',{exact:true})).toHaveValue(url('draft-test'));
   await expect(panel.getByRole('combobox',{name:/^Applications (?:per batch|open at once)$/})).toHaveValue('2');
   await shot('sidebar-reordered');
-  await panel.getByRole('button',{name:'Reset order',exact:true}).click();
-  await expect.poll(order).toEqual(['queue','review','history']);
+  await expect(panel.getByRole('button',{name:'Reset order',exact:true})).toHaveCount(0);
+  await expect(panel.getByText('Drag the dotted handles to reorder.')).toHaveCount(0);
   await panel.evaluate(()=>chrome.storage.local.set({sidebarOrder:{version:1,order:['fill',42]}}));
   await panel.reload();await expect.poll(order).toEqual(['queue','review','history']);
   // Older/removed IDs cannot hide sections or mount the same form twice.
@@ -315,7 +315,7 @@ test('drag and keyboard section ordering preserve live drafts, open sections and
   expect(await panel.locator('#sidebar-fill').evaluate(el => getComputedStyle(el).position)).toBe('sticky');
   await panel.setViewportSize({width:400,height:960});
   await expect(panel.getByLabel('Job links',{exact:true})).toHaveCount(1);
-  await panel.getByRole('button',{name:'Reset order',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Reset order',exact:true})).toHaveCount(0);
   expect(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await shot('sidebar-draggable-default');
 });
@@ -458,4 +458,59 @@ test('abandon cancels a stalled writer and advances exactly once without closing
   expect((await state()).items[0].state).toBe('skipped'); expect((await state()).items[1].state).toBe('review');
   await action(1, 'skip'); await other.close(); await panel.evaluate(() => chrome.storage.local.set({ geminiApiKey: '' }));
   await context.unroute('https://generativelanguage.googleapis.com/**');
+});
+
+test('application details can be edited and survive another fill', async () => {
+  const page = await context.newPage();
+  const target = url('parallel-metadata') + '/apply';
+  await page.goto(target);
+  await page.bringToFront();
+  expect(await request('fillActiveTab')).toMatchObject({ ok: true });
+  await expect.poll(async () => (await rows('applications')).find(a => a.url === target)?.status).toBe('Ready for review');
+  const app = (await rows('applications')).find(a => a.url === target);
+  const history = panel.locator('#sidebar-history');
+  const toggle = panel.locator('#sidebar-history-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  const card = history.locator('[data-application-id=' + JSON.stringify(String(app.id)) + ']');
+  await expect(card.getByRole('link', { name: 'Open job posting' })).toHaveAttribute('href', target);
+  await expect(card.getByRole('button', { name: 'Edit position' })).toHaveText(app.role);
+  const point = await card.getByRole('button', { name: 'Edit position' }).evaluate(button => {
+    const range = document.createRange();
+    range.setStart(button.firstChild!, 5);
+    range.setEnd(button.firstChild!, 6);
+    const rect = range.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return { x: rect.left - box.left + 0.1, y: rect.top - box.top + rect.height / 2 };
+  });
+  await card.getByRole('button', { name: 'Edit position' }).click({ position: point });
+  await expect(card.getByLabel('Position')).toBeFocused();
+  expect(await card.getByLabel('Position').evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(5);
+  await card.getByLabel('Position').press('Escape');
+
+  for (const [label, value] of [['position', 'Senior Fictional Engineer'], ['company', 'Fictional Labs'], ['location', 'Boston, MA']]) {
+    await card.getByRole('button', { name: 'Edit ' + label }).hover();
+    await card.getByRole('button', { name: 'Edit ' + label }).click();
+    await card.getByLabel(label![0]!.toUpperCase() + label!.slice(1)).fill(value!);
+    if (label === 'position') await card.getByLabel('Position').press('Enter');
+    else await panel.locator('#sidebar-history-toggle').click();
+    if (label === 'company') await panel.locator('#sidebar-history-toggle').click();
+  }
+  await expect.poll(async () => (await rows('applications')).find(a => a.id === app.id)).toMatchObject({
+    role: 'Senior Fictional Engineer', company: 'Fictional Labs', location: 'Boston, MA',
+  });
+  await toggle.click();
+  await card.getByRole('button', { name: 'Edit location' }).click();
+  await card.getByLabel('Location').fill('Discard this change');
+  await card.getByLabel('Location').press('Escape');
+  await expect(card.getByRole('button', { name: 'Edit location' })).toHaveText('Boston, MA');
+
+  const previousRun = app.runId;
+  await page.bringToFront();
+  expect(await request('fillActiveTab')).toMatchObject({ ok: true });
+  await expect.poll(async () => (await rows('applications')).find(a => a.id === app.id)?.runId).not.toBe(previousRun);
+  await expect.poll(async () => (await rows('applications')).find(a => a.id === app.id)?.status).toBe('Ready for review');
+  expect((await rows('applications')).find(a => a.id === app.id)).toMatchObject({
+    role: 'Senior Fictional Engineer', company: 'Fictional Labs', location: 'Boston, MA',
+  });
+  await page.close();
 });
