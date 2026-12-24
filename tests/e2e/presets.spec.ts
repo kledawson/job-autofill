@@ -276,7 +276,7 @@ test('Add applied position records the current page without filling the form', a
   await expect(form.locator('#email')).toHaveValue('');
   expect(await form.locator('#resume').evaluate((input: HTMLInputElement) => input.files?.length)).toBe(0);
   await sidebar.getByRole('button', { name: 'Toggle Applications', exact: true }).click();
-  const row = sidebar.locator('#sidebar-history-body').getByRole('listitem').filter({ has: sidebar.getByRole('link', { name: 'Fictional Hardware Engineer', exact: true }) });
+  const row = sidebar.locator('#sidebar-history-body [data-application-id=' + JSON.stringify(String(application.id)) + ']');
   await row.getByRole('button', { name: 'Delete Fictional Hardware Engineer at Contoso from this list', exact: true }).click();
   await sidebar.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(row).toHaveCount(0);
