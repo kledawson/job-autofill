@@ -50,7 +50,7 @@ export function SidebarPreferences() {
       <input type="checkbox" className="mt-1 size-4 accent-indigo-600" checked={displayed[id]} disabled={id === 'fill' || busy} onChange={event => change(id, event.target.checked)} />
       <span><span className="block font-medium text-slate-900">{SIDEBAR_CATEGORIES[id].title}</span><span className="mt-0.5 block text-sm text-slate-500">{SIDEBAR_CATEGORIES[id].description}</span></span>
     </label>)}</div>
-    <p className="mt-3 text-sm text-slate-500">Hide categories you do not use. Hiding a category keeps its data and drafts; a running queue continues. Drag the dotted handles in the sidebar to change the order.</p>
+    <p className="mt-3 text-sm text-slate-500">Hide categories you do not use. Hiding a category keeps its data and drafts; a running queue continues.</p>
     <p role="status" className="mt-3 text-sm text-green-700">{message || 'Your choices are saved on this browser.'}</p>
     {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
   </Card>;
