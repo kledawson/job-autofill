@@ -60,10 +60,6 @@ export function SidebarLayout({ children }: { children: ReactNode }) {
     return [[child.props.id, cloneElement(child, { key: child.props.id, hidden: !visibility[child.props.id] })] as const];
   }));
   return <LayoutContext.Provider value={{ order: order.filter(id => id !== 'fill' && visibility[id]), dragging, target, drag: value => { setDragging(value); if (!value) setTarget(null); }, aim: setTarget, drop, move }}>
-    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-      <p id="sidebar-arrange-help">Drag the dotted handles to reorder.</p>
-      <button type="button" className="shrink-0 text-indigo-700 underline" onClick={() => save([...SIDEBAR_ORDER], 'Default section order restored. Applications is last.')}>Reset order</button>
-    </div>
     <div className="flex flex-col gap-2">{order.map(id => sections.get(id))}</div>
     <p role="status" className="sr-only">{message}</p>
     {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
