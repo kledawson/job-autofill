@@ -171,6 +171,7 @@ export interface BackgroundMessages {
   retrySheet: { req: { applicationId: number }; res: Result };
   /** Records an application that has nothing to autofill (e.g. a one-click apply) as submitted and adds it to the sheet. */
   /** Removes the application from the extension's list only; the Google Sheet is never touched. */
+  updateApplicationDetail: { req: { applicationId: number; field: 'role' | 'company' | 'location'; value: string }; res: Result };
   deleteApplication: { req: { applicationId: number }; res: Result };
   /** Removes every application, or only those with `status` when given. */
   clearApplications: { req: { status?: ApplicationStatus }; res: Result };
