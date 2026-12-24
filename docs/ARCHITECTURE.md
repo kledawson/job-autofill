@@ -245,7 +245,7 @@ current summary and queue cards; an in-flight retry takes precedence over an old
 It does not add persisted state or replace the worker scheduler. Independent standalone fills may run
 while another queue tab fills; per-tab run ownership and the queue-owned-tab guard remain enforced.
 
-SidebarSection stores validated open/closed booleans per section in extension local storage. SidebarLayout reorders keyed mounted children using native drag handles, keyboard arrows or move buttons, preserving live forms and drafts. A validated versioned local preference retains order across panels; removed IDs are ignored and newly added sections inserted before their next default neighbor. Applications is last by default; Reset order affects order only.
+SidebarSection stores validated open/closed booleans per section in extension local storage. SidebarLayout reorders keyed mounted children using native drag handles, keyboard arrows or move buttons, preserving live forms and drafts. A validated versioned local preference retains order across panels; removed IDs are ignored and newly added sections inserted before their next default neighbor. Applications is last by default.
 
 SidebarPreferences stores versioned, allowlisted category visibility. Hidden sections remain mounted to preserve drafts and selected presets; hiding the queue does not cancel it. Fill is always visible as the recovery action. Setup and Track are hidden by default, but can be enabled in Settings → Sidebar.
 
@@ -324,3 +324,5 @@ reply and clicks **Use answer**: the worker revalidates the application, its tab
 after a page redraw or refill gave it a new token, by its exact wording, then
 writes only that still-empty field (trimmed at a sentence to the field limit), marks it AI/amber for
 review, returns focus to the application and shows the field. A typed answer is never replaced.
+
+Application details can be edited in the sidebar. Explicit edits to position, company and location are retained across subsequent fills and tracking updates.
