@@ -13,12 +13,20 @@ export interface JobDetails {
 
 const COUNTRY_RE = /^(united states( of america)?|usa|u\.s\.a?\.?|us|canada|united kingdom|uk)$/i;
 
+/** Navigation labels and empty placeholders never identify a posting. */
+export function postingName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.replace(/\s+/g, ' ').trim();
+  if (!value || value.length > 160 || /^(?:apply(?: now| here| online| for (?:this|the) (?:job|role|position))?|application|apply to (?:this|the) (?:job|role|position)|job application|view (?:job|details)|careers?|jobs?|locations?|position|title|unknown|n\/?a|select(?: a)? (?:location|city|country))\s*[.!:…]*$/i.test(value)) return '';
+  return value;
+}
+
 /**
  * "San Francisco, CA, United States" → "San Francisco, CA"; office names such as "US Campbell HQ" → "Campbell" and
  * "US-CA-San Jose" → "San Jose, CA". Anything unusual is kept as written.
  */
 export function formatLocation(raw: string): string {
-  let text = raw.replace(/\s+/g, ' ').trim();
+  let text = postingName(raw);
   if (!text || text.length > 80) return '';
   const countryFirst = /^(?:usa?|united states)\s*-\s*([A-Z]{2})\s*-\s*([^,-]+)$/i.exec(text);
   if (countryFirst) return `${countryFirst[2]!.trim()}, ${countryFirst[1]!.toUpperCase()}`;
@@ -26,7 +34,7 @@ export function formatLocation(raw: string): string {
   if (!text.includes(',')) text = text.replace(/^(?:usa?|u\.s\.a?\.?)\s+(?=\w)/i, '').replace(/\s+(?:hq|headquarters|office|campus)$/i, '');
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
   if (parts.length > 2 && COUNTRY_RE.test(parts[parts.length - 1]!)) parts.pop();
-  return parts.join(', ');
+  return postingName(parts.join(', '));
 }
 
 /** A short label such as "Remote", "Hybrid", "OnSite", or "In office" (location, title, or a workplace-type field). */
@@ -97,8 +105,9 @@ function structuredLocation(job: any): string {
   const address = place?.address;
   if (!address) return '';
   if (typeof address === 'string') return formatLocation(address);
-  const city = String(address.addressLocality ?? '').trim();
-  const state = String(address.addressRegion ?? '').trim();
+  const city = postingName(address.addressLocality);
+  const state = postingName(address.addressRegion);
+  if (!city && !state) return '';
   return [city, state].filter(Boolean).join(', ');
 }
 
@@ -120,7 +129,7 @@ const textOf = (doc: Document, selector: string) =>
 /** Reads location and work model from a posting page; either may come back blank. `knownLocation` (from the adapter) wins. */
 export function readJobDetails(doc: Document, description: string, role: string, knownLocation = ''): JobDetails {
   const job = findJobPosting(doc);
-  let location = knownLocation || (job ? structuredLocation(job) : '');
+  let location = formatLocation(knownLocation) || (job ? structuredLocation(job) : '');
   if (!location) location = formatLocation(textOf(doc, LOCATION_SELECTORS));
   let workMode: WorkModel | '' = job?.jobLocationType === 'TELECOMMUTE' ? 'Remote' : '';
   workMode ||= normalizeWorkMode(textOf(doc, WORKPLACE_SELECTORS));
