@@ -310,7 +310,7 @@ setPageStatus validates bounded titles/lines, origin, permitted sender and worki
 The worker stores the sender's top-tab URL, and the sidebar hides status from another URL even on the
 same origin. Older origin-only status records remain readable. Attention uses text plus amber feedback.
 
-Sidebar layout booleans and session-only queue drafts are UI preferences and contain no captured applicant answers. sidebarOrder stores {version: 1, order: section IDs} in local storage; malformed or unsupported values fall back to defaults. IDs are allowlisted, deduplicated and completed with missing sections inserted before their next default neighbor. Reordering/reset does not alter collapse choices, active fills or drafts.
+Sidebar layout booleans and session-only queue drafts are UI preferences and contain no captured applicant answers. sidebarOrder stores {version: 1, order: section IDs} in local storage; malformed or unsupported values fall back to defaults. IDs are allowlisted, deduplicated and completed with missing sections inserted before their next default neighbor. Reordering does not alter collapse choices, active fills or drafts.
 
 sidebarVisibility stores {version: 1, categories: allowlisted ID-to-boolean preferences}; malformed, missing or unsupported fields use conservative UI defaults. Fill cannot be hidden. Setup and Track default hidden. Trusted UI pages persist these preferences directly; no new worker message or page-content data is involved. Hiding preserves mounted children and does not stop a queue or change preset selection. Memory capture remains explicit within Review & remember and uses unchanged capture/confirmation contracts.
 
@@ -363,3 +363,5 @@ markSubmitted, retrySheet and closeSubmittedTab require trusted extension pages 
 - Optional host permissions are the provider's own origins, requested from a click; no manifest change.
 - `AnswerRequest` and draft requests add optional `jobUrl`; the worker keeps it only as a plain http(s) URL of
   up to 2,000 characters. `{jobUrl}` is a prompt placeholder.
+
+Application records optionally store editedDetails as a list of role, company and location fields explicitly edited by the user. Trusted extension pages use updateApplicationDetail to save one bounded value; later posting reads preserve those fields. An empty location is permitted.
