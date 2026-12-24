@@ -37,7 +37,7 @@ export function SidebarSection({ id, title, summary, defaultOpen = false, hidden
     <div className="flex items-center">
     {sortable && <button id={'sidebar-' + id + '-move'} type="button" draggable
       className="ml-1.5 shrink-0 cursor-grab rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 active:cursor-grabbing"
-      aria-label={'Arrange ' + title} aria-describedby="sidebar-arrange-help" aria-expanded={arranging} aria-controls={'sidebar-' + id + '-arrange'}
+      aria-label={'Arrange ' + title} aria-expanded={arranging} aria-controls={'sidebar-' + id + '-arrange'}
       title="Drag to reorder, or click for move buttons. Use Up/Down arrows on the keyboard."
       onClick={() => setArranging(value => !value)}
       onKeyDown={event => {
