@@ -12,6 +12,7 @@ export interface FieldFeedback {
   characterLimit?: number;
   /** An explicit maximum word count found in the field label or associated help text. */
   wordLimit?: number;
+  minWordLimit?: number;
   /** The scanned control type lets the sidebar distinguish cover-letter text fields from uploads. */
   kind?: FieldKind;
   /** An empty free response that can be drafted on the chosen chat website. */
@@ -34,9 +35,10 @@ export function parseFieldFeedback(value: unknown): FieldFeedback[] {
       !['profile', 'memory', 'preset', 'ai', 'page', 'none'].includes(f.source) ||
       (f.characterLimit !== undefined && (!Number.isInteger(f.characterLimit) || f.characterLimit < 1 || f.characterLimit >= 100000)) ||
       (f.wordLimit !== undefined && (!Number.isInteger(f.wordLimit) || f.wordLimit < 1 || f.wordLimit > 5000)) ||
+      (f.minWordLimit !== undefined && (!Number.isInteger(f.minWordLimit) || f.minWordLimit < 1 || f.minWordLimit > 5000 || (f.wordLimit !== undefined && f.minWordLimit > f.wordLimit))) ||
       (f.kind !== undefined && !['text', 'textarea', 'select', 'combobox', 'radio', 'checkbox', 'checkboxGroup', 'yesno', 'file', 'listbox', 'prompt'].includes(f.kind)) ||
       typeof f.reason !== 'string' || f.reason.length > 300 || (f.draft !== undefined && f.draft !== true)) throw new Error('Invalid field feedback.');
     tokens.add(f.token);
-    return { token: f.token, label: f.label, required: f.required, status: f.status, source: f.source, reason: f.reason, ...(f.characterLimit ? { characterLimit: f.characterLimit } : {}), ...(f.wordLimit ? { wordLimit: f.wordLimit } : {}), ...(f.kind ? { kind: f.kind } : {}), ...(f.draft ? { draft: true as const } : {}) };
+    return { token: f.token, label: f.label, required: f.required, status: f.status, source: f.source, reason: f.reason, ...(f.characterLimit ? { characterLimit: f.characterLimit } : {}), ...(f.wordLimit ? { wordLimit: f.wordLimit } : {}), ...(f.minWordLimit ? { minWordLimit: f.minWordLimit } : {}), ...(f.kind ? { kind: f.kind } : {}), ...(f.draft ? { draft: true as const } : {}) };
   });
 }
