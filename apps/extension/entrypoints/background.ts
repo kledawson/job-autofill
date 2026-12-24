@@ -12,6 +12,7 @@ import { parseCapture, parseMappingDraft, parseQuestionList, selectRememberedMap
 import { sanitizeDraft, sectionRequest } from '@/lib/resume';
 import {
   CHAT_DRAFT_KEY,
+  COVER_LETTER_FLOW_KEY,
   chatInsertKey,
   coverLetterInsertKey,
   fileToPayload,
@@ -25,7 +26,7 @@ import {
 } from '@/lib/messages';
 import { CHAT_PROVIDERS, chatProviderFor, composerSelectors, insertPrompt, onProviderSite, type InsertResult } from '@/lib/chat-providers';
 import { detectPlatform, platformFor, isWebUrl, jobKey, toApplicationUrl } from '@/lib/platforms';
-import { clampToLimit, countWords, renderBatchPrompt, renderPrompt, type PromptContext } from '@/lib/prompt';
+import { clampToLimit, clampToWords, countWords, guidanceForQuestions, renderBatchPrompt, renderPrompt, type PromptContext } from '@/lib/prompt';
 import { getSettings, updateSettings, type PublicSettings } from '@/lib/settings';
 import { appendApplication, SHEET_COLUMNS, parseSheetUrl, sheetTabId, testSheetConnection, sheetsConfigured } from '@/lib/sheets';
 import { connectDoc, docsConfigured, parseDocsUrl, replaceDocText } from '@/lib/google-docs';
@@ -587,25 +588,37 @@ const handlers: Handlers = {
     if (!Array.isArray(req.tokens) || !req.tokens.length || req.tokens.length > 20 || req.tokens.some(t => typeof t !== 'string') || new Set(req.tokens).size !== req.tokens.length) throw new Error('Choose up to 20 questions to draft.');
     const characterLimits = req.characterLimits ?? {};
     if (!characterLimits || typeof characterLimits !== 'object' || Array.isArray(characterLimits) || Object.entries(characterLimits).some(([token, limit]) => !req.tokens.includes(token) || !Number.isInteger(limit) || limit < 1 || limit > 20000)) throw new Error('Character limits must be whole numbers from 1 to 20,000 for selected questions.');
+    const guidance = req.guidance ?? {};
+    if (!guidance || typeof guidance !== 'object' || Array.isArray(guidance) || Object.entries(guidance).some(([token, value]) => !req.tokens.includes(token) || typeof value !== 'string' || value.length > 2000)) throw new Error('Response guidance must be text up to 2,000 characters for selected questions.');
     const wordLimits = req.wordLimits ?? {};
     if (!wordLimits || typeof wordLimits !== 'object' || Array.isArray(wordLimits) || Object.entries(wordLimits).some(([token, limit]) => !req.tokens.includes(token) || !Number.isInteger(limit) || limit < 1 || limit > 5000)) throw new Error('Word limits must be whole numbers from 1 to 5,000 for selected questions.');
+    const minCharacterLimits = req.minCharacterLimits ?? {};
+    if (!minCharacterLimits || typeof minCharacterLimits !== 'object' || Array.isArray(minCharacterLimits) || Object.entries(minCharacterLimits).some(([token, limit]) => !req.tokens.includes(token) || !Number.isInteger(limit) || limit < 1 || limit > 20000)) throw new Error('Minimum character limits must be whole numbers from 1 to 20,000 for selected questions.');
+    const minWordLimits = req.minWordLimits ?? {};
+    if (!minWordLimits || typeof minWordLimits !== 'object' || Array.isArray(minWordLimits) || Object.entries(minWordLimits).some(([token, limit]) => !req.tokens.includes(token) || !Number.isInteger(limit) || limit < 1 || limit > 5000)) throw new Error('Minimum word limits must be whole numbers from 1 to 5,000 for selected questions.');
     const app = await draftApplication(req.applicationId);
     const fields = req.tokens.map(token => app.fieldFeedback?.find(f => f.token === token));
     if (fields.some(f => !f?.draft)) throw new Error('A question already has an answer or changed on the page. Click Fill this page to refresh it.');
-    const requests: (PromptContext & { overrideCharacterLimit?: number; overrideWordLimit?: number })[] = [];
+    const requests: (PromptContext & { overrideCharacterLimit?: number; overrideWordLimit?: number; minCharacterLimit?: number; minWordLimit?: number; guidance?: string })[] = [];
     for (const field of fields) {
       const result = await browser.tabs.sendMessage(app.tabId!, { type: 'draftRequest', token: field!.token, question: field!.label, runId: app.runId } satisfies ContentMessage, { frameId: app.frameId ?? 0 }).catch(() => null);
       if (!result?.ok) throw new Error(result?.error ?? 'The application page is not ready. Fill it again first.');
       const request = parseDraftRequest(result.request);
-      requests.push({ ...request, ...(characterLimits[field!.token] ? { characterLimit: characterLimits[field!.token]!, overrideCharacterLimit: characterLimits[field!.token]! } : {}), ...(wordLimits[field!.token] ? { overrideWordLimit: wordLimits[field!.token]! } : {}) });
+      const wordLimit = wordLimits[field!.token] ?? field!.wordLimit;
+      const characterLimit = characterLimits[field!.token] ?? request.characterLimit;
+      const minCharacterLimit = minCharacterLimits[field!.token];
+      const minWordLimit = minWordLimits[field!.token] ?? field!.minWordLimit;
+      if (minCharacterLimit && (characterLimits[field!.token] || field!.characterLimit) && minCharacterLimit > characterLimit) throw new Error('A character minimum cannot exceed its maximum.');
+      if (minWordLimit && wordLimit && minWordLimit > wordLimit) throw new Error('A word minimum cannot exceed its maximum.');
+      requests.push({ ...request, characterLimit, ...(characterLimits[field!.token] ? { overrideCharacterLimit: characterLimits[field!.token] } : {}), ...(wordLimit ? { overrideWordLimit: wordLimit, wordOnly: !characterLimits[field!.token] && !field!.characterLimit } : {}), ...(minCharacterLimit ? { minCharacterLimit } : {}), ...(minWordLimit ? { minWordLimit } : {}), ...(guidance[field!.token]?.trim() ? { guidance: guidance[field!.token]!.trim() } : {}) });
     }
     const run = app.runId ? await db.fillRuns.get(app.runId) : undefined;
     const context = run && run.tabId === app.tabId ? run.context : await buildPresetContext();
     const [first] = requests;
-    const prompt = requests.length === 1 ? answerPrompt(renderPrompt(settings.promptTemplate, first!, context.profile) + `\n\nCharacter limit: no more than ${first!.characterLimit} characters, including spaces and punctuation.${first!.overrideWordLimit ? `\nWord limit: no more than ${first!.overrideWordLimit} words; follow this limit even if it requires fewer sentences.` : ''}`, context)
+    const prompt = requests.length === 1 ? answerPrompt(renderPrompt(settings.promptTemplate, first!, context.profile) + (first!.wordOnly ? `\n\nWord limit: no more than ${first!.overrideWordLimit} words.` : `\n\nCharacter limit: no more than ${first!.characterLimit} characters, including spaces and punctuation.`) + (first!.minWordLimit ? `\nMinimum: at least ${first!.minWordLimit} words.` : '') + (first!.minCharacterLimit ? `\nMinimum: at least ${first!.minCharacterLimit} characters.` : '') + guidanceForQuestions(requests), context)
       : answerPrompt(renderBatchPrompt(settings.promptTemplate, requests, { company: first!.company, role: first!.role, jobDescription: first!.jobDescription, jobUrl: first!.jobUrl }, context.profile), context);
     const draft: ChatDraft = {
-      id: crypto.randomUUID(), applicationId: app.id!, questions: fields.map((f, i) => ({ token: f!.token, question: f!.label, required: f!.required, number: i + 1, characterLimit: requests[i]!.characterLimit, ...(requests[i]!.overrideWordLimit ? { wordLimit: requests[i]!.overrideWordLimit } : {}) })),
+      id: crypto.randomUUID(), applicationId: app.id!, questions: fields.map((f, i) => ({ token: f!.token, question: f!.label, required: f!.required, number: i + 1, ...(!requests[i]!.wordOnly && requests[i]!.characterLimit ? { characterLimit: requests[i]!.characterLimit } : {}), ...(requests[i]!.overrideWordLimit ? { wordLimit: requests[i]!.overrideWordLimit } : {}), ...(requests[i]!.minCharacterLimit ? { minCharacterLimit: requests[i]!.minCharacterLimit } : {}), ...(requests[i]!.minWordLimit ? { minWordLimit: requests[i]!.minWordLimit } : {}) })),
       ...(requests.length > 1 ? { batch: true } : {}), company: app.company, role: app.role, provider: provider.id, prompt, createdAt: Date.now(),
     };
     await clearChatInserts();
@@ -646,7 +659,9 @@ const handlers: Handlers = {
     const frame = { frameId: app.frameId ?? 0 };
     const results: { token: string; ok: boolean; note: string }[] = answers.filter(a => a.characterLimit && a.answer.length > a.characterLimit).map(a => ({ token: a.token, ok: false, note: `This answer is ${a.answer.length} characters; shorten it to ${a.characterLimit} or fewer before using it.` }));
     results.push(...answers.filter(a => a.wordLimit && countWords(a.answer) > a.wordLimit).map(a => ({ token: a.token, ok: false, note: `This answer is ${countWords(a.answer)} words; shorten it to ${a.wordLimit} or fewer before using it.` })));
-    for (const a of answers.filter(a => (!a.characterLimit || a.answer.length <= a.characterLimit) && (!a.wordLimit || countWords(a.answer) <= a.wordLimit))) {
+    results.push(...answers.filter(a => a.minCharacterLimit && a.answer.length < a.minCharacterLimit).map(a => ({ token: a.token, ok: false, note: `This answer is ${a.answer.length} characters; add detail to reach at least ${a.minCharacterLimit}.` })));
+    results.push(...answers.filter(a => a.minWordLimit && countWords(a.answer) < a.minWordLimit).map(a => ({ token: a.token, ok: false, note: `This answer is ${countWords(a.answer)} words; add detail to reach at least ${a.minWordLimit}.` })));
+    for (const a of answers.filter(a => (!a.characterLimit || a.answer.length <= a.characterLimit) && (!a.wordLimit || countWords(a.answer) <= a.wordLimit) && (!a.minCharacterLimit || a.answer.length >= a.minCharacterLimit) && (!a.minWordLimit || countWords(a.answer) >= a.minWordLimit))) {
       const result = await browser.tabs.sendMessage(app.tabId!, { type: 'applyDraft', token: a.token, question: a.question, text: a.answer, runId: app.runId } satisfies ContentMessage, frame).catch(() => null);
       const note = typeof result?.note === 'string' ? result.note : typeof result?.error === 'string' ? result.error : 'The application page stopped responding. Refresh it, click Fill this page, then use the answer again (your reply is still here).';
       results.push({ token: a.token, ok: !!result?.ok, note: note.slice(0, 300) });
@@ -737,10 +752,10 @@ const handlers: Handlers = {
     try {
       const context = req.runId ? (await ownedRun(req.runId, sender)).context : await buildPresetContext();
       if (context.queue && req.runId) await queueOwns(req.runId, sender, true);
-      const prompt = answerPrompt(renderPrompt(settings.promptTemplate, { ...req, jobUrl: safeJobUrl(req.jobUrl) }, context.profile), context);
+      const prompt = answerPrompt(renderPrompt(settings.promptTemplate, { ...req, wordOnly: !!req.wordLimit, jobUrl: safeJobUrl(req.jobUrl) }, context.profile) + (req.wordLimit ? `\n\nMaximum ${req.wordLimit} words. This replaces the generic character limit.` : '') + (req.minWordLimit ? `\nMinimum ${req.minWordLimit} words.` : ''), context);
       const text = await generateText(settings.geminiApiKey, settings.geminiModel, prompt, AbortSignal.timeout(45000));
       if (req.runId) await ownedRun(req.runId, sender);
-      return { ok: true, answer: clampToLimit(text, req.characterLimit) };
+      return { ok: true, answer: clampToLimit(req.wordLimit ? clampToWords(text, req.wordLimit) : text, req.characterLimit) };
     } catch (err) {
       return { ok: false, error: errorText(err) };
     }
@@ -1245,7 +1260,14 @@ const handlers: Handlers = {
     const provider = CHAT_PROVIDERS[providerId];
     if (!provider || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 30000) return { ok: false, error: 'The cover-letter prompt or chat provider is invalid.' };
     const allowed = await browser.permissions.contains({ origins: provider.origins }).catch(() => false);
-    const tab = await browser.tabs.create({ url: provider.url, active: true });
+    const flow = await browser.storage.session.get(COVER_LETTER_FLOW_KEY);
+    const applicationId = (flow[COVER_LETTER_FLOW_KEY] as { applicationId?: unknown } | undefined)?.applicationId;
+    const app = Number.isSafeInteger(applicationId) ? await db.applications.get(applicationId as number) : undefined;
+    const opener = app?.tabId !== undefined ? await browser.tabs.get(app.tabId).catch(() => undefined) : undefined;
+    const tab = await browser.tabs.create({ url: provider.url, active: true,
+      ...(opener?.windowId !== undefined && opener.index !== undefined
+        ? { windowId: opener.windowId, index: opener.index + 1, openerTabId: opener.id }
+        : {}) });
     if (!allowed || tab.id === undefined) return { ok: true, inserting: false };
     const key = coverLetterInsertKey(tab.id);
     await browser.storage.session.set({ [key]: { provider: providerId, prompt, expires: Date.now() + 10 * 60 * 1000 } });
