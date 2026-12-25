@@ -38,8 +38,8 @@ import {
 } from './fill';
 import { clearOutline, outline, revealField, type ReviewState } from './highlight';
 import { feedbackPriority, type FieldFeedback } from '../field-feedback';
-import { bestGpaOption, characterLimitFor, detectedCharacterLimit, detectedWordLimit } from './match';
-import { clampToLimit } from '../prompt';
+import { bestGpaOption, characterLimitFor, detectedCharacterLimit, detectedWordLimit, detectedWordMinimum } from './match';
+import { clampToLimit, countWords } from '../prompt';
 import { findPostingLink } from '../posting-link';
 import { composedCompare, isHidden, isSignInPage, scanFields, type ScannedField } from './scan';
 import { WITH_CODE_RE } from './classify';
@@ -317,7 +317,8 @@ export class FillSession {
     const rec = this.liveFreeResponse(token, question);
     if (fieldHasValue(rec.field)) throw new Error('This question already has an answer on the page, so it was kept. Clear it there to use the draft.');
     // A box shorter than the usual minimum still gets a reply cut at a sentence, not mid-word.
-    const limit = Math.min(characterLimitFor(`${rec.field.label} ${rec.field.limitHint ?? ''}`, rec.field.maxLength), rec.field.maxLength || Infinity);
+    // The chat draft already checks configured limits. Only the page's native limit applies here.
+    const limit = rec.field.maxLength && rec.field.maxLength > 0 ? rec.field.maxLength : Infinity;
     const full = clampToLimit(text, Infinity), answer = clampToLimit(text, limit);
     if (!answer) throw new Error('Paste the reply first.');
     rec.outcome = fillText(rec.field, answer);
@@ -1053,9 +1054,14 @@ export class FillSession {
     }
     outline(field.outlineTarget, 'pending');
     await this.loadDescription();
+    const limitText = `${field.label} ${field.limitHint ?? ''}`;
+    const wordLimit = detectedWordLimit(limitText);
+    const minWordLimit = detectedWordMinimum(limitText);
     const res = await this.deps.answer({
       question: field.label,
-      characterLimit: characterLimitFor(`${field.label} ${field.limitHint ?? ''}`, field.maxLength),
+      characterLimit: wordLimit ? (field.maxLength && field.maxLength > 0 ? field.maxLength : 20000) : characterLimitFor(limitText, field.maxLength),
+      ...(wordLimit ? { wordLimit } : {}),
+      ...(minWordLimit ? { minWordLimit } : {}),
       company: this.jobInfo.company,
       role: this.jobInfo.role,
       jobDescription: this.description ?? '',
@@ -1064,6 +1070,12 @@ export class FillSession {
     if (!res.ok) {
       rec.flag = true;
       this.aiNote = res.error;
+      clearOutline(field.outlineTarget);
+      return;
+    }
+    if (minWordLimit && countWords(res.answer) < minWordLimit) {
+      rec.flag = true;
+      this.aiNote = `The generated answer is ${countWords(res.answer)} words, below the ${minWordLimit}-word minimum. Review and write this response manually.`;
       clearOutline(field.outlineTarget);
       return;
     }
@@ -1159,6 +1171,7 @@ export class FillSession {
         fieldFeedback.push({ token: rec.token!, label: field.label, required: field.required, status, source, reason, kind: field.kind,
           ...(detectedCharacterLimit(`${field.label} ${field.limitHint ?? ''}`, field.maxLength) ? { characterLimit: detectedCharacterLimit(`${field.label} ${field.limitHint ?? ''}`, field.maxLength) } : {}),
           ...(detectedWordLimit(`${field.label} ${field.limitHint ?? ''}`) ? { wordLimit: detectedWordLimit(`${field.label} ${field.limitHint ?? ''}`) } : {}),
+          ...(detectedWordMinimum(`${field.label} ${field.limitHint ?? ''}`) ? { minWordLimit: detectedWordMinimum(`${field.label} ${field.limitHint ?? ''}`) } : {}),
           ...(draftable ? { draft: true as const } : {}) });
         if (status === 'review') state = rec.ai ? 'ai' : 'review';
         else if (status === 'entered') state = 'entered';

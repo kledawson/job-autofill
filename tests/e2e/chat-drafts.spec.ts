@@ -46,7 +46,7 @@ test.beforeAll(async () => {
   const openssl = process.platform === 'win32' ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(p => join(p!, 'Git', 'usr', 'bin', 'openssl.exe')).find(existsSync) ?? 'openssl.exe' : 'openssl';
   execFileSync(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=job-boards.greenhouse.io', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
   server = createServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, (req, res) =>
-    res.writeHead(200, { 'content-type': 'text/html' }).end(req.headers.host === 'chatgpt.com' ? CHAT : req.url?.includes('7777/details') ? POSTING : req.url?.includes('7777') ? LINKED : req.url?.includes('5151') ? BATCH : JOB));
+    res.writeHead(200, { 'content-type': 'text/html' }).end(req.headers.host === 'chatgpt.com' ? CHAT : req.url?.includes('7777/details') ? POSTING : req.url?.includes('7777') ? LINKED : req.url?.includes('8888') ? JOB.replace('<label>Why do you want to work at Fictional Co?<textarea id="essay" required></textarea></label>', '<label>Cover letter<textarea id="cover" required></textarea></label>') : req.url?.includes('5151') ? BATCH : JOB));
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
   context = await chromium.launchPersistentContext(join(dir, 'profile'), { channel: 'chromium', headless: true, ignoreHTTPSErrors: true, args: [
@@ -94,10 +94,12 @@ test('a free response is drafted in the chosen chat website and pasted back for 
   await expect(drafts.getByRole('button', { name: /Draft 1 response in ChatGPT/ })).toHaveCount(0);
   await expect(drafts).toContainText('Why do you want to work at Fictional Co?');
   await expect(panel.getByRole('list', { name: 'Questions to review' }).getByRole('button', { name: /Draft in/ })).toHaveCount(0);
-  await expect(stat('Need review')).toHaveText('1');
+  await expect(stat('Needs Review')).toHaveText('1');
 
   // The prompt uses the person's template: the question and the posting, no contact details.
-  const started = await request('startChatDraft', { applicationId: app.id, tokens: [essay.token] });
+  const started = await request('startChatDraft', { applicationId: app.id, tokens: [essay.token], wordLimits: { [essay.token]: 200 }, guidance: { [essay.token]: 'Python is easy to use for machine learning.' } });
+  expect(started.draft.prompt).toContain('Python is easy to use for machine learning.');
+  expect(started.draft.questions[0].characterLimit).toBeUndefined();
   expect(started.ok).toBe(true);
   expect(started.draft.prompt).toContain('Why do you want to work at Fictional Co?');
   expect(started.draft.prompt).toContain('Build fictional tools with a synthetic team.');
@@ -126,7 +128,7 @@ test('a free response is drafted in the chosen chat website and pasted back for 
   await expect.poll(async () => (await applications()).find(a => a.id === app.id)?.fieldFeedback?.find((f: any) => f.token === essay.token)?.status).toBe('review');
   expect(await chat.evaluate(() => (window as any).__sent)).toBe(0);
   // The used draft counts as AI-written, no longer as a question that needs the person.
-  await expect(stat('Need review')).toHaveText('0');
+  await expect(stat('Needs Review')).toHaveText('0');
   await expect(stat('AI-written')).toHaveText('1');
   await expect(drafts).toHaveCount(0);
   await chat.close();
@@ -144,10 +146,10 @@ test('Need review lists questions, shows each on the page and drops answered one
   await expect.poll(async () => (await appFor(BATCH_URL))?.status, { timeout: 30_000 }).toBe('Ready for review');
   await job.bringToFront();
   // Only required questions are counted; the optional one is listed and outlined in yellow.
-  await expect(stat('Need review')).toHaveText('3');
+  await expect(stat('Needs Review')).toHaveText('3');
+  await expect(stat('Optional')).toHaveText('1');
   const rows = needs().getByRole('listitem');
   await expect(rows).toHaveCount(4);
-  await expect(needs()).toContainText('3 required, 1 optional');
   await expect(rows.first()).toContainText('Fictional reference code');
   await expect(rows.last()).toContainText('Fictional favorite color');
   await expect(rows.last()).toHaveClass(/bg-yellow-50/);
@@ -158,12 +160,12 @@ test('Need review lists questions, shows each on the page and drops answered one
   await expect.poll(() => job.evaluate(() => document.activeElement?.id)).toBe('project');
   // Answering it on the page removes it and lowers the count.
   await job.fill('#reference', 'FX-42');
-  await expect(stat('Need review')).toHaveText('2', { timeout: 10_000 });
+  await expect(stat('Needs Review')).toHaveText('2', { timeout: 10_000 });
   await expect(needs()).not.toContainText('Fictional reference code');
   await job.fill('#reference', '');
-  await expect(stat('Need review')).toHaveText('3', { timeout: 10_000 });
+  await expect(stat('Needs Review')).toHaveText('3', { timeout: 10_000 });
   await job.fill('#reference', 'FX-42');
-  await expect(stat('Need review')).toHaveText('2', { timeout: 10_000 });
+  await expect(stat('Needs Review')).toHaveText('2', { timeout: 10_000 });
 });
 
 test('several free responses are asked in one prompt and the reply is split into their boxes', async () => {
@@ -198,7 +200,7 @@ test('several free responses are asked in one prompt and the reply is split into
   expect(await job.inputValue('#project')).toBe('I built a synthetic dashboard for a fictional team.');
   expect(await chat.evaluate(() => (window as any).__sent)).toBe(0);
   await job.bringToFront();
-  await expect(stat('Need review')).toHaveText('0');
+  await expect(stat('Needs Review')).toHaveText('0');
   await expect(stat('AI-written')).toHaveText('2');
   await chat.close();
 });
@@ -216,7 +218,7 @@ test('refreshing the application hides the fill results until Fill this page is 
   await panel.getByRole('button', { name: 'Fill this page' }).click();
   await expect(panel.locator('#current-page-review')).toBeVisible();
   await expect.poll(async () => { const a = await appFor(BATCH_URL); return a?.status === 'Ready for review' && !a.pageCleared; }, { timeout: 30_000 }).toBe(true);
-  await expect(stat('Need review')).toHaveText('3');
+  await expect(stat('Needs Review')).toHaveText('3');
 });
 
 test('the Free responses menu above Fill this page switches who writes them', async () => {
@@ -255,3 +257,24 @@ test('a posting linked from the form gives the prompt its address and descriptio
   await request('cancelChatDraft', { draftId: started.draft.id });
 });
 
+
+
+test('cover letters can be located on the page and opened for drafting separately', async () => {
+  const url = 'https://job-boards.greenhouse.io/fictional/jobs/8888';
+  expect(await request('startFill', { url })).toMatchObject({ ok: true });
+  const job = await pageAt(url);
+  await expect.poll(async () => (await appFor(url))?.status, { timeout: 30_000 }).toBe('Ready for review');
+  await job.bringToFront();
+  await needs().getByRole('button', { name: /Cover letter.*Show on page/i }).click();
+  await expect.poll(() => job.evaluate(() => document.activeElement?.id)).toBe('cover');
+  await needs().getByRole('button', { name: 'Open cover-letter drafting' }).click();
+  await expect(panel.getByRole('region', { name: 'Tailor cover letter' })).toBeVisible();
+  const app = await appFor(url);
+  await panel.evaluate(async applicationId => chrome.storage.session.set({ coverLetterFlow: { applicationId, draft: '', promptText: '' } }), app.id);
+  const opened = await request('openCoverLetterPrompt', { provider: 'chatgpt', prompt: 'Fictional cover-letter prompt' });
+  expect(opened).toMatchObject({ ok: true, inserting: false });
+  const chat = await pageAt('https://chatgpt.com/');
+  const ordered = context.pages().filter(page => page.url().startsWith('https://job-boards.greenhouse.io/fictional/jobs/8888') || page === chat);
+  expect(ordered[1]).toBe(chat);
+
+});

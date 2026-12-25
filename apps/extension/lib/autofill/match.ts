@@ -178,6 +178,11 @@ export function detectedCharacterLimit(label: string, maxLength?: number): numbe
 /** Explicit maximum word count in a field label or associated help text. */
 export function detectedWordLimit(label: string): number | undefined {
   const text = label.replace(/,/g, '');
+  const range = /\b(\d+)\s*(?:-|–|—|to)\s*(\d+)\s*words?\b/i.exec(text) ?? /\bbetween\s+(\d+)\s+and\s+(\d+)\s*words?\b/i.exec(text);
+  if (range?.[2]) {
+    const value = Number(range[2]);
+    if (Number.isSafeInteger(value) && value > 0 && value <= 5000) return value;
+  }
   const patterns = [
     /(?:maximum|max(?:imum)?(?:\s+(?:word count|limit|of))?|no more than|up to|at most|limit(?:ed)? to)\s*(?:is\s*)?(\d+)\s*words?\b/i,
     /(\d+)\s*words?\s*(?:maximum|max|or less|or fewer)\b/i,
@@ -187,6 +192,15 @@ export function detectedWordLimit(label: string): number | undefined {
     if (Number.isSafeInteger(value) && value > 0 && value <= 5000) return value;
   }
   return undefined;
+}
+
+/** Explicit lower word count from a stated range such as "150–250 words". */
+export function detectedWordMinimum(label: string): number | undefined {
+  const text = label.replace(/,/g, '');
+  const range = /\b(\d+)\s*(?:-|–|—|to)\s*(\d+)\s*words?\b/i.exec(text) ?? /\bbetween\s+(\d+)\s+and\s+(\d+)\s*words?\b/i.exec(text);
+  if (!range?.[1]) return undefined;
+  const minimum = Number(range[1]), maximum = Number(range[2]);
+  return Number.isSafeInteger(minimum) && minimum > 0 && minimum <= 5000 && minimum < maximum ? minimum : undefined;
 }
 
 /** Character limit used by an answer, falling back when the form does not state one. */

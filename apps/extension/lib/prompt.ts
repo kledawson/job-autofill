@@ -85,6 +85,8 @@ export interface PromptContext {
   company: string;
   role: string;
   characterLimit: number;
+  /** A word limit replaces the generic character fallback. */
+  wordOnly?: boolean;
   /** The job posting's address, when known. */
   jobUrl?: string;
 }
@@ -96,7 +98,7 @@ export function renderPrompt(template: string, ctx: PromptContext, profile: Prof
     '{company}': ctx.company || '(unknown company)',
     '{role}': ctx.role || '(unknown role)',
     '{profile}': profileForPrompt(profile),
-    '{characterLimit}': String(ctx.characterLimit),
+    '{characterLimit}': ctx.wordOnly ? 'no specified limit' : String(ctx.characterLimit),
     '{jobUrl}': ctx.jobUrl || '(not available)',
   };
   const rendered = template.replace(/\{(question|jobDescription|company|role|profile|characterLimit|jobUrl)\}/g, (m) => values[m] ?? m);
@@ -167,6 +169,10 @@ export interface BatchQuestion {
   overrideCharacterLimit?: number;
   /** Explicit per-question word maximum. */
   overrideWordLimit?: number;
+  minCharacterLimit?: number;
+  minWordLimit?: number;
+  wordOnly?: boolean;
+  guidance?: string;
 }
 
 /**
@@ -181,11 +187,34 @@ export function renderBatchPrompt(template: string, questions: BatchQuestion[], 
     : Math.min(...fallbackLimits);
   const example = questions.map((_, i) => `Answer ${i + 1}\n<your answer to question ${i + 1}>`).join('\n\n');
   const wordRules = questions.flatMap((q, i) => q.overrideWordLimit ? [`${i + 1}. ${q.overrideWordLimit} words maximum`] : []);
-  return renderPrompt(template, { ...ctx, question: list, characterLimit: limit }, profile) +
-    `\n\nThere are ${questions.length} questions above. Write a separate answer to each one, following the rules above for every answer and using no more than its question's character limit. ` +
-    `For each answer, follow its maximum below even if it differs from shared guidance above. Count spaces and punctuation:\n${questions.map((q, i) => `${i + 1}. ${q.overrideCharacterLimit ?? q.characterLimit} characters maximum`).join('\n')}\n\n` +
+  const minimumRules = questions.flatMap((q, i) => [
+    q.minCharacterLimit ? `${i + 1}. At least ${q.minCharacterLimit} characters` : '',
+    q.minWordLimit ? `${i + 1}. At least ${q.minWordLimit} words` : '',
+  ].filter(Boolean));
+  return renderPrompt(template, { ...ctx, question: list, characterLimit: limit, wordOnly: questions.every(q => q.wordOnly) }, profile) +
+    `\n\nThere are ${questions.length} questions above. Write a separate answer to each one, following the rules above for every answer and its limits below. ` +
+    `For each answer, follow its maximum below even if it differs from shared guidance above. Count spaces and punctuation:\n${questions.map((q, i) => q.wordOnly ? `${i + 1}. Use the word limit below; no character cap.` : `${i + 1}. ${q.overrideCharacterLimit ?? q.characterLimit} characters maximum`).join('\n')}\n\n` +
     (wordRules.length ? `Word limits for answers that have one (follow these even if they require fewer sentences):\n${wordRules.join('\n')}\n\n` : '') +
+    (minimumRules.length ? `Minimum lengths for answers that have them:\n${minimumRules.join('\n')}\n\n` : '') +
+    guidanceForQuestions(questions) +
     `Format the reply exactly like this, with each marker on its own line and nothing before the first marker:\n\n${example}`;
+}
+
+/** User-provided topics are kept separate from the application question. */
+export function guidanceForQuestions(questions: { guidance?: string }[]): string {
+  const lines = questions.flatMap((q, i) => q.guidance?.trim() ? [`${i + 1}. ${q.guidance.trim()}`] : []);
+  return lines.length ? `
+
+Candidate guidance for the corresponding answers (use these topics and reasons without inventing facts):
+${lines.join('\n')}
+
+` : '';
+}
+
+/** Keep a generated response within an explicit word count. */
+export function clampToWords(text: string, limit: number): string {
+  const words = text.trim().split(/\s+/u);
+  return words.length <= limit ? text.trim() : words.slice(0, limit).join(' ');
 }
 
 /** Count whitespace-delimited words in a plain-text response. */
