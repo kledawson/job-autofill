@@ -9,7 +9,7 @@ import { sendToBackground } from '@/lib/messages';
 import { DEFAULT_PROMPT_TEMPLATE, PROMPT_PLACEHOLDERS } from '@/lib/prompt';
 import { DEFAULT_GEMINI_MODEL, updateSettings, type PublicSettings } from '@/lib/settings';
 import { ANSWER_SOURCES, answerSourceHint, chatProviderFor, parseAnswerSource, type AnswerSource } from '@/lib/chat-providers';
-import { emptyProfile, type Profile, type StoredFile } from '@/lib/types';
+import { emptyProfile, type Profile } from '@/lib/types';
 import { useLiveQuery } from './hooks';
 import { Button, Card, Field, Input, Notice, Select, Textarea, useToast } from './ui';
 
@@ -17,12 +17,12 @@ function formatBytes(n: number) {
   return n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
 }
 
-function FileSlot({ kind, label, hint }: { kind: StoredFile['kind']; label: string; hint: string }) {
+function FileSlot({ kind, label, hint }: { kind: 'resume' | 'coverLetter'; label: string; hint: string }) {
   const file = useLiveQuery(() => db.files.get(kind), [kind]);
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [toast, showToast] = useToast();
-  const noun = { resume: 'Resume', coverLetter: 'Cover letter', transcript: 'Transcript' }[kind] ?? 'Document';
+  const noun = { resume: 'Resume', coverLetter: 'Cover letter' }[kind];
 
   /** Opens the saved PDF in a new browser tab, titled with the file's name. */
   function view() {
@@ -84,6 +84,53 @@ function FileSlot({ kind, label, hint }: { kind: StoredFile['kind']; label: stri
   );
 }
 
+function TranscriptList() {
+  const files = useLiveQuery(async () => (await db.files.toArray()).filter(f => f.kind === 'transcript' || f.kind.startsWith('transcript:')), []);
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState('');
+  const [toast, showToast] = useToast();
+  const levels: [string, string][] = [['', 'Choose education level'], ['undergraduate', 'Undergraduate'], ['graduate', 'Graduate']];
+
+  async function upload(picked: File[]) {
+    setError('');
+    if (!picked.length) return;
+    if (picked.some(f => (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) || !f.size || f.size > 10 * 1024 * 1024)) {
+      setError('Choose PDF files between 1 byte and 10 MB.'); return;
+    }
+    try {
+      await db.files.bulkAdd(picked.map(f => ({ kind: `transcript:${crypto.randomUUID()}` as const,
+        name: f.name, type: 'application/pdf', blob: f, updatedAt: Date.now() })));
+      showToast('Transcript uploaded');
+    } catch { setError('Could not save the transcripts. Try again.'); }
+  }
+  return <div className="space-y-3">
+    <p className="text-sm font-medium text-slate-800">Transcripts</p>
+    <p className="text-sm text-slate-500">Add a PDF for each education level. If several files share a level, matching fields require manual review.</p>
+    {files?.map(f => <div key={f.kind} className="flex items-center gap-2 rounded-lg border border-dashed border-slate-300 p-4">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-slate-800" title={f.name}>{f.name}</p>
+        <p className="truncate text-sm text-slate-600">{formatBytes(f.blob.size)} · Last updated {new Date(f.updatedAt).toLocaleDateString()}</p>
+      </div>
+      <Select className="!w-56 shrink-0 text-center !px-8" aria-label={`Education level for ${f.name}`} options={levels} value={f.transcriptLevel ?? ''} onChange={e => {
+        const value = e.target.value;
+        if (value !== '' && value !== 'undergraduate' && value !== 'graduate') return;
+        void db.files.update(f.kind, { transcriptLevel: value || undefined, updatedAt: Date.now() }).catch(() => setError('Could not update the level.'));
+      }} />
+        <Button className="shrink-0" variant="secondary" onClick={() => window.open(browser.runtime.getURL(`/viewer.html?kind=${encodeURIComponent(f.kind)}` as never), '_blank')}>View</Button>
+        <Button className="shrink-0" variant="secondary" onClick={async () => {
+          if (await confirmDelete('Remove transcript?', f.name, 'Remove')) {
+            try { await db.files.delete(f.kind); showToast('Transcript removed'); } catch { setError('Could not remove the transcript.'); }
+          }
+        }}>Remove</Button>
+    </div>)}
+    <Button variant="secondary" onClick={() => input.current?.click()}>Add transcript</Button>
+    <input ref={input} type="file" accept=".pdf,application/pdf" multiple className="hidden" onChange={e => {
+      const picked = Array.from(e.target.files ?? []); e.target.value = ''; void upload(picked);
+    }} />
+    {error && <p className="text-sm text-red-700">{error}</p>}{toast}
+  </div>;
+}
+
 export function DocumentsSection({
   onResumeDraft,
   hasGeminiKey,
@@ -101,7 +148,7 @@ export function DocumentsSection({
         <FileSlot kind="resume" label="Resume" hint="Required by almost every application" />
         {onResumeDraft && <ResumeImport onResumeDraft={onResumeDraft} hasGeminiKey={!!hasGeminiKey} onNeedKey={onNeedKey} />}
         <FileSlot kind="coverLetter" label="Cover letter" hint="Optional. Attached when a form has a cover letter upload." />
-        <FileSlot kind="transcript" label="Transcript" hint="Optional. Attached when a form has a transcript upload." />
+        <TranscriptList />
       </div>
     </Card>
   );
@@ -368,7 +415,7 @@ export function SheetsSection({ settings }: { settings: PublicSettings | null })
   return (
     <Card
       title="Google Sheets Tracking"
-      description="Mark as submitted adds an application to the selected tab, under the columns it recognizes."
+      description="Track applications in the selected tab using the columns it recognizes."
     >
       <div className="space-y-4">
         {!settings.sheetsAvailable && (
@@ -428,6 +475,21 @@ export function SheetsSection({ settings }: { settings: PublicSettings | null })
             </Button>
           </div>
         )}
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={settings.autoAddToSheet}
+            onChange={async (event) => {
+              setError(''); setStatus('');
+              try { await updateSettings({ autoAddToSheet: event.target.checked }); }
+              catch { setError('Could not save the automatic tracking preference.'); }
+            }}
+          />
+          <span>Automatically add applications to Google Sheets
+            <span className="block text-xs text-slate-500">Add only after the website confirms a successful submission. You can still add an application manually before submitting.</span>
+          </span>
+        </label>
         <p className="text-xs text-slate-500">
           The extension reads your sheet’s header row and fills the columns it recognizes: company, position, date
           applied (and “Found”), link, location, work model, base pay, and application status (set to “Applied”). Other
