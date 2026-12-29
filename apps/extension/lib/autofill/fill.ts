@@ -908,7 +908,7 @@ export async function fillPrompt(
     if (outcome) break;
   }
   // No exact name anywhere: search for the same name written differently, else the closest one seen, and pick it.
-  const close = (nearLabel ?? closeLabel) as string | null;
+  const close = opts.pick ? null : (nearLabel ?? closeLabel) as string | null;
   if (!outcome && close) {
     setNativeValueKeepFocus(search, close);
     withGuard(search, () => press(search, 'Enter'));
