@@ -10,6 +10,7 @@ const DEFAULTS: Settings = {
   geminiModel: DEFAULT_GEMINI_MODEL,
   answerSource: 'none',
   promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+  autoAddToSheet: false,
   sheetId: '',
   sheetUrl: '',
   sheetTabId: null,
