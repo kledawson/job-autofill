@@ -82,13 +82,18 @@ export async function buildPresetContext(id?: string): Promise<FillContext> {
       if (!stored && choice !== 'profile') throw new Error('A preset document is missing. Edit the preset and upload it again.');
       return stored ?? null;
     }
+    const files = await db.files.toArray();
+    const transcripts = files.filter(f => (f.kind === 'transcript' || f.kind.startsWith('transcript:')) &&
+      (f.transcriptLevel === 'undergraduate' || f.transcriptLevel === 'graduate'));
     return { preset, profile: profileForPreset(await getProfile(), preset), resume: await file(preset.resume, 'resume'),
-      coverLetter: await file(preset.coverLetter, 'coverLetter'), transcript: await file('profile', 'transcript') };
+      coverLetter: await file(preset.coverLetter, 'coverLetter'), transcripts };
   });
   const payload = async (file: typeof data.resume) => file ? fileToPayload(file, await file.blob.arrayBuffer()) : null;
   const chat = chatProviderFor(settings.answerSource);
   return { profile: data.profile, resume: await payload(data.resume), coverLetter: await payload(data.coverLetter),
-    transcript: await payload(data.transcript), hasGeminiKey: !!settings.geminiApiKey,
+    transcript: null, transcripts: await Promise.all(data.transcripts.map(async f => ({
+      level: f.transcriptLevel!, file: fileToPayload(f, await f.blob.arrayBuffer()),
+    }))), hasGeminiKey: !!settings.geminiApiKey,
     ...(chat ? { chatProvider: chat.name } : {}), ...(settings.answerSource === 'none' ? { freeResponses: 'none' as const } : {}),
     preset: { id: data.preset.id, name: data.preset.name, revision: data.preset.revision, emphasis: data.preset.emphasis, responses: data.preset.responses, links: data.preset.links } };
 }
