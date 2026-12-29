@@ -31,7 +31,9 @@ async function queueSnapshot(token: string): Promise<QueueSnapshot> {
   const stored = await db.queueContexts.get(token), snapshot = stored?.snapshot;
   if (!snapshot?.preset) throw new Error('Queue preset is missing. Stop this queue and start again.');
   parsePreset({ ...defaultPreset(), ...snapshot.preset });
-  for (const file of [snapshot.resume, snapshot.coverLetter, snapshot.transcript]) {
+  if (snapshot.transcripts !== undefined && (!Array.isArray(snapshot.transcripts) || snapshot.transcripts.some(t =>
+    !t || !['undergraduate', 'graduate'].includes(t.level) || !t.file))) throw new Error('Invalid queue transcripts. Stop and start a new queue.');
+  for (const file of [snapshot.resume, snapshot.coverLetter, snapshot.transcript, ...(snapshot.transcripts ?? []).map(t => t.file)]) {
     if (file !== null && (!file || typeof file.name !== 'string' || file.name.length > 500 || typeof file.type !== 'string' || typeof file.base64 !== 'string' || file.base64.length > 14 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64))) throw new Error('Invalid queue document. Stop and start a new queue.');
   }
   return snapshot;
@@ -343,6 +345,7 @@ export async function queueAction(token: string, itemId: string, action: 'open' 
     else await queuePump();
     return;
   }
+  const sheetSettings = confirmation ? await getSettings() : undefined;
   const item = await mutate(async state => {
     if (state.token !== token) throw new Error('This queue changed.');
     const i = state.items.find(i => i.id === itemId)!;
@@ -355,7 +358,7 @@ export async function queueAction(token: string, itemId: string, action: 'open' 
         if (!app) throw new Error('Application history was removed. Skip this entry instead.');
         if (app.status === 'Filling') throw new Error('Stop autofill for review before confirming submission.');
         if (app.status !== 'Submitted' && app.runId !== i.attempt) throw new Error('This application has a newer fill attempt. Review it before confirming submission.');
-        if (app.status !== 'Submitted') await db.applications.update(i.applicationId!, submittedPatch(app, confirmation?.source ?? 'user'));
+        if (app.status !== 'Submitted') await db.applications.update(i.applicationId!, submittedPatch(app, confirmation?.source ?? 'user', Date.now(), !confirmation || !!(sheetSettings?.autoAddToSheet && sheetSettings.sheetId)));
       }
       if (action === 'skip' && i.applicationId) {
         const app = await db.applications.get(i.applicationId);
