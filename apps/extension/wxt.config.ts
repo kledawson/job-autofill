@@ -45,6 +45,7 @@ export default defineConfig({
     host_permissions: [
       ...ATS_MATCHES,
       'https://api.ashbyhq.com/*',
+      'https://boards-api.greenhouse.io/*',
       'https://api.lever.co/*',
       'https://generativelanguage.googleapis.com/*',
       'https://sheets.googleapis.com/*',
