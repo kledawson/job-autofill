@@ -17,6 +17,7 @@ export interface FillContext {
   resume: FilePayload | null;
   coverLetter: FilePayload | null;
   transcript: FilePayload | null;
+  transcripts?: { level: import('./types').TranscriptLevel; file: FilePayload }[];
   hasGeminiKey: boolean;
   /** Set when free responses are drafted on a chat website instead of the Gemini API: its display name. */
   chatProvider?: string;
@@ -124,7 +125,7 @@ export interface BackgroundMessages {
   };
   /** Replaces this tab's status in the side panel. */
   setPageStatus: { req: { status: PageStatus; origin: string }; res: {} };
-  jobDescription: { req: { platform: 'lever' | 'ashby'; org: string; jobId: string }; res: string };
+  jobDescription: { req: { platform: 'lever' | 'ashby' | 'greenhouse'; org: string; jobId: string }; res: string };
   /** Location and work model from the platform's public posting API, for apply pages that don't show them. */
   jobDetails: { req: { platform: 'lever' | 'ashby'; org: string; jobId: string }; res: JobDetails };
   /** Tabs opened from a pasted link are marked pending; `commit` consumes the mark. */
