@@ -2,6 +2,7 @@ import type { Platform, Profile } from '../types';
 import type { AdapterKeys } from './classify';
 import { addEntries } from './entries';
 import { findJobPosting, formatLocation, postingName } from '../job-details';
+import { greenhousePostingTarget, readPostingDescription } from '../posting-link';
 
 export interface JobInfo {
   company: string;
@@ -11,7 +12,7 @@ export interface JobInfo {
   /** "City, ST" when the platform states it more reliably than the page (Workday's URL); blank otherwise. */
   location?: string;
   /** For platforms whose form page lacks the description: identifiers to fetch it by. */
-  remote?: { platform: 'lever' | 'ashby'; org: string; jobId: string };
+  remote?: { platform: 'lever' | 'ashby' | 'greenhouse'; org: string; jobId: string };
 }
 
 export interface Adapter {
@@ -85,7 +86,9 @@ const greenhouse: Adapter = {
       m?.[2] ||
       text(doc, '.company-name').replace(/^at\s+/i, '') ||
       (new URL(doc.location.href).searchParams.get('for') ?? doc.location.pathname.split('/').filter(Boolean)[0] ?? '');
-    return { role, company, description: longText(doc, '.job__description, #content, .job-post-content') };
+    const description = readPostingDescription(doc, false);
+    const remote = greenhousePostingTarget(doc.location.href);
+    return { role, company, description, ...(remote ? { remote } : {}) };
   },
 };
 
