@@ -95,7 +95,11 @@ async function writeSheetRow(id: number) {
   console.info(`[Job Autofill] adding application ${id} to the sheet`);
   const { sheetId, sheetTabId: tabId } = await getSettings();
   const app = await db.applications.get(id);
-  if (!app || app.status !== 'Submitted') return;
+  if (!app) return;
+  if (app.status !== 'Submitted' && !app.sheetConfirmedAt) {
+    await db.applications.update(id, { sheetSyncPending: false });
+    return;
+  }
   if (app.sheetRow) {
     await db.applications.update(id, { sheetSyncPending: false });
     console.info(`[Job Autofill] application ${id} is already in the sheet (row ${app.sheetRow})`);
@@ -117,7 +121,9 @@ async function writeSheetRow(id: number) {
     return;
   }
   try {
-    const sheetRow = await appendApplication(sheetId, app, tabId ?? undefined);
+    const sheetRow = await appendApplication(sheetId, app.status === 'Submitted' ? app : {
+      ...app, status: 'Submitted', submittedAt: app.sheetConfirmedAt,
+    }, tabId ?? undefined);
     console.info(`[Job Autofill] application ${id} added to the sheet at row ${sheetRow}`);
     await db.applications.update(id, { sheetRow, sheetError: undefined, sheetSyncPending: false });
   } catch (err) {
@@ -415,7 +421,7 @@ async function insertChatPrompt(tabId: number, url: string | undefined) {
 /** Inserts a prepared cover-letter prompt into the empty composer of its selected chat provider. */
 async function insertCoverLetterPrompt(tabId: number, url: string | undefined) {
   const key = coverLetterInsertKey(tabId);
-  const pending = (await browser.storage.session.get(key))[key] as { provider: keyof typeof CHAT_PROVIDERS; prompt: string; expires: number } | undefined;
+  const pending = (await browser.storage.session.get(key))[key] as { provider: keyof typeof CHAT_PROVIDERS; prompt: string; expires: number; applicationId?: number } | undefined;
   if (!pending || insertingTabs.has(tabId)) return;
   if (Date.now() > pending.expires) { await browser.storage.session.remove(key); return; }
   const provider = CHAT_PROVIDERS[pending.provider];
@@ -424,8 +430,22 @@ async function insertCoverLetterPrompt(tabId: number, url: string | undefined) {
   try {
     const [run] = await browser.scripting.executeScript({ target: { tabId }, func: insertPrompt, args: [pending.prompt, composerSelectors(provider), 15000] });
     const result = run?.result as InsertResult | undefined;
-    if (result && result !== 'missing' && result !== 'busy') await browser.storage.session.remove(key);
-  } catch (err) { console.warn('[Job Autofill] could not put the cover-letter prompt in the chat', errorText(err)); }
+    if (result && result !== 'busy') {
+      if (result !== 'missing') await browser.storage.session.remove(key);
+      const flow = (await browser.storage.session.get(COVER_LETTER_FLOW_KEY))[COVER_LETTER_FLOW_KEY] as
+        { applicationId?: number; promptText?: string; [key: string]: unknown } | undefined;
+      if (flow && flow.applicationId === pending.applicationId && flow.promptText === pending.prompt) {
+        await browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { ...flow, insertResult: result } });
+      }
+    }
+  } catch (err) {
+    const flow = (await browser.storage.session.get(COVER_LETTER_FLOW_KEY))[COVER_LETTER_FLOW_KEY] as
+      { applicationId?: number; promptText?: string; [key: string]: unknown } | undefined;
+    if (flow && flow.applicationId === pending.applicationId && flow.promptText === pending.prompt) {
+      await browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { ...flow, insertResult: 'rejected' } });
+    }
+    console.warn('[Job Autofill] could not put the cover-letter prompt in the chat', errorText(err));
+  }
   finally { insertingTabs.delete(tabId); }
 }
 
@@ -435,27 +455,35 @@ async function insertCoverLetterPrompt(tabId: number, url: string | undefined) {
 
 const handlers: Handlers = {
   async getQueue(_req, sender) { requireExtensionPage(sender); return { ok: true, queue: await queuePublic() }; },
-  async queueSubmitIntent(req, sender) { await pageContext(sender); presetId(req.runId); await submissionIntent(req.runId, sender); return { ok: true }; },
+  async queueSubmitIntent(req, sender) {
+    await pageContext(sender); presetId(req.runId);
+    await submissionIntent(req.runId, sender);
+    return { ok: true };
+  },
   async queueSubmissionContext(_req, sender) { await pageContext(sender); return { ok: true, runId: await submissionContext(sender) }; },
   async queueSubmissionConfirmed(req, sender) {
     await pageContext(sender); presetId(req.runId);
     try { await submissionConfirmed(req.runId, sender); }
     finally {
       await refreshBadge();
-      const app = (await db.applications.where('tabId').equals(sender.tab!.id!).toArray()).find(a => a.runId === req.runId && a.status === 'Submitted');
+      const app = (await db.applications.where('tabId').equals(sender.tab!.id!).toArray()).find(a => a.runId === req.runId && a.sheetSyncPending);
       if (app?.id) void syncSheet(app.id);
     }
     return { ok: true };
   },
   async submissionBlocked(req, sender) { await pageContext(sender); presetId(req.runId); await submissionBlocked(req.runId, sender); return { ok: true }; },
-  async submissionIntent(req, sender) { await pageContext(sender); presetId(req.runId); await submissionIntent(req.runId, sender); return { ok: true }; },
+  async submissionIntent(req, sender) {
+    await pageContext(sender); presetId(req.runId);
+    await submissionIntent(req.runId, sender);
+    return { ok: true };
+  },
   async submissionContext(_req, sender) { await pageContext(sender); return { ok: true, runId: await submissionContext(sender) }; },
   async submissionConfirmed(req, sender) {
     await pageContext(sender); presetId(req.runId);
     try { await submissionConfirmed(req.runId, sender); }
     finally {
       await refreshBadge();
-      const app = (await db.applications.where('tabId').equals(sender.tab!.id!).toArray()).find(a => a.runId === req.runId && a.status === 'Submitted');
+      const app = (await db.applications.where('tabId').equals(sender.tab!.id!).toArray()).find(a => a.runId === req.runId && a.sheetSyncPending);
       if (app?.id) void syncSheet(app.id);
     }
     return { ok: true };
@@ -899,6 +927,15 @@ const handlers: Handlers = {
 
   async jobDescription({ platform, org, jobId }) {
     try {
+      if (platform === 'greenhouse') {
+        if (!/^[-a-z0-9_]+$/i.test(org) || !/^\d+$/.test(jobId)) return '';
+        const res = await fetch(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(org)}/jobs/${encodeURIComponent(jobId)}?content=true`);
+        if (!res.ok) return '';
+        const job = await res.json();
+        // Greenhouse may HTML-encode its content before returning the markup.
+        const decoded = String(job.content ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+        return stripHtml(decoded).slice(0, 20000);
+      }
       if (platform === 'lever') {
         const res = await fetch(`https://api.lever.co/v0/postings/${encodeURIComponent(org)}/${encodeURIComponent(jobId)}`);
         const job = await res.json();
@@ -1037,7 +1074,9 @@ const handlers: Handlers = {
   async retrySheet({ applicationId }, sender) {
     requireExtensionPage(sender);
     if (!(await getSettings()).sheetId) throw new Error('Connect a sheet in Settings → Connections, then retry.');
-    if (!Number.isSafeInteger(applicationId) || applicationId < 1 || (await db.applications.get(applicationId))?.status !== 'Submitted') throw new Error('Choose a submitted application to retry.');
+    if (!Number.isSafeInteger(applicationId) || applicationId < 1) throw new Error('Choose an application to add.');
+    const app = await db.applications.get(applicationId);
+    if (!app || (app.status !== 'Submitted' && !app.sheetConfirmedAt)) throw new Error('Choose a submitted or confirmed application to add.');
     await db.applications.update(applicationId, { sheetSyncPending: true, sheetError: undefined });
     void syncSheet(applicationId);
     return { ok: true };
@@ -1258,7 +1297,7 @@ const handlers: Handlers = {
   async openCoverLetterPrompt({ provider: providerId, prompt }, sender) {
     requireExtensionPage(sender);
     const provider = CHAT_PROVIDERS[providerId];
-    if (!provider || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 30000) return { ok: false, error: 'The cover-letter prompt or chat provider is invalid.' };
+    if (!provider || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) return { ok: false, error: 'The cover-letter prompt or chat provider is invalid.' };
     const allowed = await browser.permissions.contains({ origins: provider.origins }).catch(() => false);
     const flow = await browser.storage.session.get(COVER_LETTER_FLOW_KEY);
     const applicationId = (flow[COVER_LETTER_FLOW_KEY] as { applicationId?: unknown } | undefined)?.applicationId;
@@ -1270,7 +1309,7 @@ const handlers: Handlers = {
         : {}) });
     if (!allowed || tab.id === undefined) return { ok: true, inserting: false };
     const key = coverLetterInsertKey(tab.id);
-    await browser.storage.session.set({ [key]: { provider: providerId, prompt, expires: Date.now() + 10 * 60 * 1000 } });
+    await browser.storage.session.set({ [key]: { provider: providerId, prompt, applicationId, expires: Date.now() + 10 * 60 * 1000 } });
     const loaded = await browser.tabs.get(tab.id).catch(() => undefined);
     if (loaded?.status === 'complete') void insertCoverLetterPrompt(tab.id, loaded.url);
     return { ok: true, inserting: true };
