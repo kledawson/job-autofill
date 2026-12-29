@@ -100,10 +100,10 @@ export async function insertPrompt(prompt: string, selectors: string[], timeoutM
     for (const end = Date.now() + timeoutMs; !box && Date.now() < end;) { await wait(300); box = find(); }
     if (!box) return 'missing';
     const plain = box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement;
-    const read = () => (plain ? (box as HTMLTextAreaElement).value : box!.innerText).replace(/\s+/g, ' ').trim();
+    const read = () => (plain ? (box as HTMLTextAreaElement).value : (box!.innerText || box!.textContent || '')).replace(/\s+/g, ' ').trim();
     if (read()) return 'occupied';
     box.focus();
-    const expected = prompt.replace(/\s+/g, ' ').trim().slice(0, 60);
+    const expected = prompt.replace(/\s+/g, ' ').trim();
     if (!plain) {
       // Rich editors (ProseMirror, Lexical, Quill) keep line breaks from a paste.
       const data = new DataTransfer();
@@ -111,7 +111,18 @@ export async function insertPrompt(prompt: string, selectors: string[], timeoutM
       box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
       await wait(150);
     }
-    if (!read()) {
+    // Some editors accept only part of a synthetic paste. Replace only text
+    // inserted during this operation, then verify the entire prompt.
+    if (!read().includes(expected)) {
+      if (read() && !plain) {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      } else if (plain) {
+        (box as HTMLTextAreaElement).select();
+      }
       document.execCommand('insertText', false, prompt);
       await wait(150);
     }
