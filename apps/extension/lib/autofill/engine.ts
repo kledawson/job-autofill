@@ -1,3 +1,4 @@
+import { bestSchoolOption, schoolSearchQueries } from './match';
 import { preparedResponse } from '../presets';
 import type { AnswerRequest, FieldQuestion, FillContext, Result } from '../messages';
 import { AI_MAPPABLE_KEYS } from '../field-map';
@@ -37,8 +38,8 @@ import {
   type FillOutcome,
 } from './fill';
 import { clearOutline, outline, revealField, type ReviewState } from './highlight';
-import { feedbackPriority, type FieldFeedback } from '../field-feedback';
-import { bestGpaOption, characterLimitFor, detectedCharacterLimit, detectedWordLimit, detectedWordMinimum } from './match';
+import { type FieldFeedback } from '../field-feedback';
+import { bestGpaOption, bestYearOption, characterLimitFor, detectedCharacterLimit, detectedWordLimit, detectedWordMinimum } from './match';
 import { clampToLimit, countWords } from '../prompt';
 import { findPostingLink } from '../posting-link';
 import { composedCompare, isHidden, isSignInPage, scanFields, type ScannedField } from './scan';
@@ -49,6 +50,7 @@ import { parseSelections, resolveRememberedMapping, type RememberedMapping, type
 import { rememberedChoice } from '../saved-answer-preview';
 import { fillRememberedSelections, reacquireSelectionField, selectedValues, selectionMode } from './selections';
 import { sameSelections } from '../selection-matching';
+import { transcriptFor } from '../transcript-matching';
 
 export interface EngineDeps {
   context: FillContext;
@@ -56,7 +58,7 @@ export interface EngineDeps {
   answer(req: AnswerRequest): Promise<Result<{ answer: string }>>;
   jobDescription(info: JobInfo): Promise<string>;
   /** Location and work model for postings whose page doesn't show them. Optional. */
-  jobDetails?(remote: NonNullable<JobInfo['remote']>): Promise<JobDetails>;
+  jobDetails?(remote: { platform: 'lever' | 'ashby'; org: string; jobId: string }): Promise<JobDetails>;
   /** Asks AI which profile fact (if any) answers each question no rule recognised. Optional. */
   mapFields?(fields: FieldQuestion[]): Promise<Result<{ keys: (string | null)[] }>>;
   rememberedMappings?(questions: string[]): Promise<RememberedMapping[]>;
@@ -121,7 +123,6 @@ export class FillSession {
   private aiNote?: string;
   private resumeFile: File | null;
   private coverLetterFile: File | null;
-  private transcriptFile: File | null;
   private captures = new Map<string, { rec: FieldRecord; value: string; question: string; values: string[]; members: HTMLElement[]; mode: import('../remembered-mappings').SelectionMode }>();
 
   constructor(
@@ -132,7 +133,6 @@ export class FillSession {
     this.jobInfo = adapter.jobInfo(doc);
     this.resumeFile = deps.context.resume ? payloadToFile(deps.context.resume) : null;
     this.coverLetterFile = deps.context.coverLetter ? payloadToFile(deps.context.coverLetter) : null;
-    this.transcriptFile = deps.context.transcript ? payloadToFile(deps.context.transcript) : null;
   }
 
   get info(): JobInfo {
@@ -168,9 +168,9 @@ export class FillSession {
     const read = () => merge(readJobDetails(this.doc, this.description ?? this.jobInfo.description, this.jobInfo.role, this.jobInfo.location));
     read();
     const remote = this.jobInfo.remote;
-    if (remote && this.deps.jobDetails && !this.detailsFetched && !(this.details.location && this.details.workMode && this.details.pay)) {
+    if (remote && remote.platform !== 'greenhouse' && this.deps.jobDetails && !this.detailsFetched && !(this.details.location && this.details.workMode && this.details.pay)) {
       this.detailsFetched = true;
-      merge((await this.deps.jobDetails(remote).catch(() => null)) ?? {});
+      merge((await this.deps.jobDetails({ ...remote, platform: remote.platform }).catch(() => null)) ?? {});
     }
     if (!this.details.pay) {
       // The posted range is often only in the description, which some platforms fetch separately.
@@ -843,7 +843,8 @@ export class FillSession {
     const profile = this.deps.context.profile;
     try {
       if (key === 'resume' || key === 'coverLetter' || key === 'transcript') {
-        const file = key === 'resume' ? this.resumeFile : key === 'coverLetter' ? this.coverLetterFile : this.transcriptFile;
+        const transcript = key === 'transcript' ? transcriptFor(field.label, `${field.id} ${field.name}`, this.deps.context.transcripts ?? [], this.deps.context.transcript) : null;
+        const file = key === 'resume' ? this.resumeFile : key === 'coverLetter' ? this.coverLetterFile : transcript ? payloadToFile(transcript) : null;
         rec.outcome = field.kind === 'file' && file ? fillFile(field, file) : 'nomatch';
         return;
       }
@@ -883,6 +884,12 @@ export class FillSession {
         strict: key !== undefined && STRICT_KEYS.has(key),
         remembered: savedAnswer !== undefined,
       };
+      if (key === 'school' && values?.length) {
+        const schools = [...values];
+        choice.pick = options => bestSchoolOption(schools, options);
+        choice.search = true;
+        choice.queries = schoolSearchQueries(schools[0]!);
+      }
       if (key === 'locationPreference') {
         // Ranked office choices: never repeat an earlier preference; see pickLocationPreference.
         const rank = preferenceRank(field.label);
@@ -946,6 +953,10 @@ export class FillSession {
         if (remembered.pick) choice.pick = remembered.pick;
       }
       if (key === 'gpa' && values) choice.pick = options => bestGpaOption(values!, options);
+      if ((key === 'recentGraduationYear' || key === 'eduEndYear') && values && !rec.saved) {
+        const years = [...values];
+        choice.pick = options => bestYearOption(years, options);
+      }
       if (key === 'location' || key === 'city' || key === 'cityState') {
         choice.pick = options => pickApplicantLocation(options, profile, key === 'location' && !/\b(city|current)\b/i.test(field.label));
         choice.search = true;
@@ -1090,7 +1101,7 @@ export class FillSession {
   }
 
   private async loadDescription() {
-    if (this.description !== null) return;
+    if (this.description) return;
     // Multi-step forms move on from the posting; read it again in case this step shows it.
     if (!this.jobInfo.description && this.adapter.multiStep) this.jobInfo = { ...this.adapter.jobInfo(this.doc), ...pickKnown(this.jobInfo) };
     this.description = this.jobInfo.description || (await this.deps.jobDescription(this.jobInfo).catch(() => ''));
@@ -1106,7 +1117,7 @@ export class FillSession {
     const fieldFeedback: FieldFeedback[] = [];
     const memoryQuestions = new Set<string>();
     let drafts = 0;
-    for (const [el, rec] of this.records) {
+    for (const [el, rec] of [...this.records].sort(([a], [b]) => composedCompare(a, b))) {
       if (!el.isConnected) {
         this.records.delete(el);
         continue;
@@ -1181,7 +1192,7 @@ export class FillSession {
       if (state) outline(field.outlineTarget, state);
       else if (field.outlineTarget.hasAttribute('data-jaf-state')) clearOutline(field.outlineTarget);
     }
-    return { filledCount, aiAnswers, missingLabels, missingQuestions, reviewFields: reviewFields.slice(0, 200), fieldFeedback: fieldFeedback.sort((a, b) => feedbackPriority(a) - feedbackPriority(b)).slice(0, 200), memoryQuestions: [...memoryQuestions].slice(0, 200),
+    return { filledCount, aiAnswers, missingLabels, missingQuestions, reviewFields: reviewFields.slice(0, 200), fieldFeedback: fieldFeedback.slice(0, 200), memoryQuestions: [...memoryQuestions].slice(0, 200),
       usedMappingIds: [...new Set([...this.records.values()].filter(r => r.saved && r.outcome === 'filled' && r.writtenValue !== undefined && fieldValueSignature(r.field) === r.writtenValue && fieldHasValue(r.field) && (r.saved.target.kind !== 'answers' || sameSelections(selectedValues(r.field), r.selectionLabels ?? []))).map(r => r.saved!.id))].slice(0, 200),
       // The drafting hint goes once every free response has an answer.
       aiNote: this.aiNote === chatDraftNote(this.deps.context.chatProvider) && !drafts ? undefined : this.aiNote };
