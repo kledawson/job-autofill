@@ -3,6 +3,7 @@ import { db } from './db';
 import { isSubmissionUrl, recentSubmitIntent } from './submission-confirmation';
 import { ownsTab, queueAction, queuePublic } from './queue-worker';
 import { submittedPatch } from './submission-state';
+import { getSettings } from './settings';
 import type { ContentMessage } from './messages';
 import { jobKey } from './platforms';
 
@@ -14,17 +15,25 @@ export async function bindSubmissionTab(tabId: number, runId: string) {
   await browser.storage.session.set({ [key(tabId)]: runId });
 }
 export async function forgetSubmissionTab(tabId: number) { await browser.storage.session.remove(key(tabId)); }
+function sameApplicationPage(original: string, current: string) {
+  if (isSubmissionUrl(original, current)) return true;
+  try {
+    const a = new URL(original), b = new URL(current);
+    return a.origin === b.origin && a.pathname === b.pathname && a.search === b.search;
+  } catch { return false; }
+}
 async function owner(sender: Sender, runId?: string, intent = true, automatic = true) {
   if (sender.id !== browser.runtime.id || sender.tab?.id === undefined || !sender.url) return;
   const apps = await db.applications.where('tabId').equals(sender.tab.id).toArray();
   const app = apps.find(a => a.runId && (!runId || a.runId === runId) && a.status === 'Ready for review' &&
-    (a.frameId ?? 0) === (sender.frameId ?? 0) && isSubmissionUrl(a.url, sender.url!));
+    (a.frameId ?? 0) === (sender.frameId ?? 0) && sameApplicationPage(a.url, sender.url!));
   if (!app?.id || !app.runId || (await browser.storage.session.get(key(sender.tab.id)))[key(sender.tab.id)] !== app.runId ||
     (intent && !recentSubmitIntent(app.submitIntentAt))) return;
   const tab = await browser.tabs.get(sender.tab.id).catch(() => undefined);
-  if (!tab?.url || !isSubmissionUrl(app.topUrl ?? app.url, tab.url)) return;
+  if (!tab?.url || !sameApplicationPage(app.topUrl ?? app.url, tab.url)) return;
   const q = await queuePublic(), item = q?.items.find(i => i.applicationId === app.id && i.attempt === app.runId);
-  if (item && (!q || automatic && !q.autoDetectSubmission || !['running', 'paused'].includes(q.status) || item.state !== 'review' ||
+  const detectForSheet = automatic && !!item && !q?.autoDetectSubmission && (await getSettings()).autoAddToSheet;
+  if (item && (!q || automatic && !q.autoDetectSubmission && !detectForSheet || !['running', 'paused'].includes(q.status) || item.state !== 'review' ||
     item.tabId !== app.tabId || !await ownsTab(item, q.token))) return;
   return { app, q: item ? q : undefined, item };
 }
@@ -66,11 +75,27 @@ export async function submissionConfirmed(runId: string, sender: Sender) {
   if (!expected || proof?.evidence !== expected || proof.url !== sender.url) return;
   const fresh = await owner(sender, runId);
   if (!fresh) return;
-  if (fresh.q && fresh.item) return queueAction(fresh.q.token, fresh.item.id, 'submitted', { runId, source: proof.evidence });
+  const settings = await getSettings();
+  if (fresh.q && fresh.item) {
+    if (fresh.q.autoDetectSubmission) return queueAction(fresh.q.token, fresh.item.id, 'submitted', { runId, source: proof.evidence });
+    // Sheet tracking can use the confirmation without closing a queue tab.
+    if (settings.autoAddToSheet && settings.sheetId) {
+      await db.transaction('rw', db.applications, async () => {
+        const app = await db.applications.get(fresh.app.id!);
+        if (app?.status === 'Ready for review' && app.runId === runId && recentSubmitIntent(app.submitIntentAt) && !app.sheetRow && !app.sheetSyncPending)
+          await db.applications.update(app.id!, { sheetConfirmedAt: Date.now(), sheetSyncPending: true, sheetError: undefined });
+      });
+      return fresh.app.id;
+    }
+    return;
+  }
   await db.transaction('rw', db.applications, async () => {
     const app = await db.applications.get(fresh.app.id!);
     if (app?.status === 'Ready for review' && app.runId === runId && recentSubmitIntent(app.submitIntentAt))
-      await db.applications.update(app.id!, submittedPatch(app, proof.evidence));
+      await db.applications.update(app.id!, {
+        ...submittedPatch(app, proof.evidence, Date.now(), settings.autoAddToSheet && !!settings.sheetId),
+        sheetConfirmedAt: Date.now(),
+      });
   });
   return fresh.app.id;
 }
