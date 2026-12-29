@@ -233,7 +233,7 @@ function isUS(country: string): boolean | null {
   return /^(us|usa|u\.s\.a?\.?|united states( of america)?)$/i.test(country.trim());
 }
 
-const SCHOOL_DATE_KEYS: ReadonlySet<ProfileKey> = new Set(['eduStartMonth', 'eduStartYear', 'eduEndMonth', 'eduEndYear', 'gradDate']);
+const SCHOOL_DATE_KEYS: ReadonlySet<ProfileKey> = new Set(['eduStartMonth', 'eduStartYear', 'eduEndMonth', 'eduEndYear', 'recentGraduationYear', 'gradDate']);
 
 /** The user asked for this item to be filled only when the application requires it. */
 function skipUnlessRequired(key: ProfileKey, p: Profile): boolean {
@@ -388,9 +388,9 @@ export function valueFor(
     case 'previousTitle':
       return nonEmpty(previousJob(p).title) ?? (opts.required ? ['N/A'] : null);
     case 'recentCompany':
-      return nonEmpty(p.currentCompany, previousJob(p).company) ?? (opts.required ? ['N/A'] : null);
+      return nonEmpty(previousJob(p).company) ?? nonEmpty(p.currentCompany) ?? (opts.required ? ['N/A'] : null);
     case 'recentTitle':
-      return nonEmpty(p.currentTitle, previousJob(p).title) ?? (opts.required ? ['N/A'] : null);
+      return nonEmpty(previousJob(p).title) ?? nonEmpty(p.currentTitle) ?? (opts.required ? ['N/A'] : null);
     case 'link': {
       const link = uniqueLinks(p)[opts.index ?? 0];
       return link ? [link] : null;
@@ -429,6 +429,14 @@ export function valueFor(
       return edu ? month(edu.endDate) : null;
     case 'eduEndYear':
       return edu ? year(edu.endDate) : null;
+    case 'recentGraduationYear': {
+      const entries = educationEntries(p);
+      const dates = entries.map((e) => /^(\d{4})(?:-(0[1-9]|1[0-2]))?$/.exec(e.endDate.trim()));
+      // An undated entry could be the most recent; leave that case for review.
+      if (!dates.length || dates.some((d) => !d)) return null;
+      const latest = dates.reduce((a, b) => (b![0] > a![0] ? b : a))!;
+      return [latest[1]!];
+    }
     case 'graduatingIn':
       return graduatingIn(opts.label ?? '', edu);
     case 'majorIs':
