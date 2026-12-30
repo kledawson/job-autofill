@@ -130,7 +130,7 @@ test('queue background success preserves focus; foreground success hands off onc
     chrome.runtime.getManifest = () => ({ oauth2: { client_id: 'synthetic-client.apps.googleusercontent.com' } }) as any;
     chrome.identity.getAuthToken = async () => ({ token: 'synthetic-token' });
   });
-  await panel.evaluate(() => chrome.storage.local.set({ sheetId: 'fictional', sheetTabId: 42, sheetUrl: 'https://docs.google.com/spreadsheets/d/fictional/edit#gid=42' }));
+  await panel.evaluate(() => chrome.storage.local.set({ autoAddToSheet: true, sheetId: 'fictional', sheetTabId: 42, sheetUrl: 'https://docs.google.com/spreadsheets/d/fictional/edit#gid=42' }));
   await context.route('https://sheets.googleapis.com/**', async route => {
     const req = route.request();
     if (req.method() === 'POST') {
