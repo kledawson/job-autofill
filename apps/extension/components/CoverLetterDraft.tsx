@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import type { Application } from '@/lib/types';
 import type { PublicSettings } from '@/lib/settings';
-import { CHAT_PROVIDERS, chatProviderFor } from '@/lib/chat-providers';
+import { CHAT_PROVIDERS, chatProviderFor, type InsertResult } from '@/lib/chat-providers';
 import { db, getProfile } from '@/lib/db';
+import { greenhousePostingTarget } from '@/lib/posting-link';
 import { extractPdfText } from '@/lib/resume-pdf';
 import { COVER_LETTER_FLOW_KEY, sendToBackground } from '@/lib/messages';
 import { Button, Notice, Textarea } from './ui';
 
-type CoverLetterFlow = { applicationId: number; draft: string; promptText: string; destination?: 'document' | 'application'; source?: 'pdf' | 'text'; jobDescription?: string; hasTextDestination?: boolean; expanded?: boolean; completed?: 'document' | 'application'; completedAt?: number };
+type CoverLetterFlow = { insertResult?: InsertResult; applicationId: number; draft: string; promptText: string; destination?: 'document' | 'application'; source?: 'pdf' | 'text'; jobDescription?: string; hasTextDestination?: boolean; expanded?: boolean; completed?: 'document' | 'application'; completedAt?: number };
 
 function referenceSignature(reference: string): string {
   const lines = reference.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -37,6 +38,8 @@ export function CoverLetterDraft({ app, settings, flowActive = false, open = fal
   const [jobDescription, setJobDescription] = useState(app.jobDescription ?? '');
   const [draft, setDraft] = useState('');
   const [promptText, setPromptText] = useState('');
+  const [insertResult, setInsertResult] = useState<InsertResult>();
+  const descriptionEdited = useRef(false);
   const [signatureName, setSignatureName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,9 +55,11 @@ export function CoverLetterDraft({ app, settings, flowActive = false, open = fal
       if (flow && flow.applicationId === applicationId && active) {
         setDraft(flow.draft ?? '');
         setPromptText(flow.promptText ?? '');
+        setInsertResult(flow.insertResult);
+        if (flow.insertResult) setError('');
         if (flow.destination) setDestination(flow.destination);
         if (flow.source) setSource(flow.source);
-        if (flow.jobDescription !== undefined) setJobDescription(flow.jobDescription);
+        if (flow.jobDescription?.trim()) setJobDescription(flow.jobDescription);
         if (flow.hasTextDestination !== undefined) setFlowHasTextDestination(flow.hasTextDestination);
         setDone(!!flow.completed);
         setCompletion(flow.completed);
@@ -66,7 +71,19 @@ export function CoverLetterDraft({ app, settings, flowActive = false, open = fal
     };
     browser.storage.onChanged.addListener(changed);
     return () => { active = false; browser.storage.onChanged.removeListener(changed); };
-  }, [app.id]);
+  }, [app.id, app.jobDescription]);
+  useEffect(() => {
+    if (!open || app.jobDescription?.trim()) return;
+    const target = greenhousePostingTarget(app.postingUrl || app.url);
+    if (!target) return;
+    let active = true;
+    void sendToBackground('jobDescription', target).then(description => {
+      if (active && !descriptionEdited.current && description?.trim()) {
+        setJobDescription(current => current.trim() ? current : description);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [open, app.id, app.url, app.postingUrl, app.jobDescription]);
   const provider = chatProviderFor(settings?.answerSource) ?? (settings?.answerSource === 'gemini-api' ? CHAT_PROVIDERS.gemini : undefined);
   const coverLetterField = app.fieldFeedback?.find(f => /cover\s*letter/i.test(f.label));
   const isTextCoverLetter = !!coverLetterField && (
@@ -119,15 +136,13 @@ export function CoverLetterDraft({ app, settings, flowActive = false, open = fal
         ? `Write a complete cover letter that begins exactly with “Dear Hiring Manager,” on the first line, followed by a blank line, tailored body paragraphs, and a closing. End with exactly “Sincerely,” on one line and “${signer || 'the applicant name from the reference letter'}” on the next line. Do not include contact details or Markdown formatting. Preserve the facts and tone of the reference letter.`
         : 'Write only the replacement body paragraphs of this cover letter. Do not include a salutation, complimentary closing, signature, contact details, or Markdown formatting. Preserve the facts and tone of the reference letter, and tailor the body to the job.';
       const signatureRequirement = selectedDestination === 'application' && signer ? `\n\nFinal format requirement: the complete letter must end with “Sincerely,” followed by “${signer}” on the next line.` : '';
-      const prompt = `${writingRequest}\n\nAdditional writing instructions:\n${settings?.coverLetterPrompt?.trim() || 'Keep the letter truthful and focus on relevant experience.'}${signatureRequirement}\n\nJob link: ${app.postingUrl || app.url}\n\nJob description:\n${jobDescription.trim().slice(0, 20000)}\n\nGeneral cover letter reference:\n${reference}`;
+      const prompt = `${writingRequest}\n\nAdditional writing instructions:\n${settings?.coverLetterPrompt?.trim() || 'Keep the letter truthful and focus on relevant experience.'}${signatureRequirement}\n\nCompany: ${app.company.trim() || 'Not provided'}\nPosition: ${app.role.trim() || 'Not provided'}\nJob link: ${app.postingUrl || app.url}\n\nJob description:\n${jobDescription.trim().slice(0, 20000)}\n\nGeneral cover letter reference:\n${reference}`;
       setPromptText(prompt);
       await browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { applicationId, draft, promptText: prompt, destination: selectedDestination, source, jobDescription, hasTextDestination, expanded: true } satisfies CoverLetterFlow });
       await navigator.clipboard.writeText(prompt).catch(() => undefined);
       const opened = await sendToBackground('openCoverLetterPrompt', { provider: provider.id, prompt });
       if (!opened.ok) throw new Error(opened.error);
-      setError(opened.inserting
-        ? `Prompt entered in ${provider.name}. Review it there, then send it. Paste the result below when ready.`
-        : `Prompt is ready for ${provider.name}. Site access was not granted, so paste it into the chat. Review and send it, then paste the result below.`);
+      if (!opened.inserting) setError(`Site access was not granted. Copy the prompt below and paste it into ${provider.name}.`);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not prepare the prompt.'); }
     finally { setBusy(false); }
   }
@@ -163,8 +178,10 @@ export function CoverLetterDraft({ app, settings, flowActive = false, open = fal
         <option value="text">Editable general cover letter</option><option value="pdf">Saved cover-letter PDF</option>
       </select>
     </label>
-    <label className="block text-xs font-medium">Job description<Textarea rows={5} value={jobDescription} onChange={e => { const value = e.target.value; setJobDescription(value); void browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { applicationId, draft, promptText, destination: selectedDestination, source, jobDescription: value, hasTextDestination, expanded: true } satisfies CoverLetterFlow }); }} placeholder="Paste the job description" />{app.jobDescription && <span className="font-normal text-slate-500">Loaded from the application page. Edit if needed.</span>}</label>
+    <label className="block text-xs font-medium">Job description<Textarea rows={5} value={jobDescription} onChange={e => { const value = e.target.value; descriptionEdited.current = true; setJobDescription(value); void browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { applicationId, draft, promptText, destination: selectedDestination, source, jobDescription: value, hasTextDestination, expanded: true } satisfies CoverLetterFlow }); }} placeholder="Paste the job description" />{app.jobDescription && <span className="font-normal text-slate-500">Loaded from the application page. Edit if needed.</span>}</label>
     <Button variant="secondary" disabled={busy} onClick={() => void openPrompt()}>{busy ? 'Preparing…' : `Open ${provider?.name ?? 'selected LLM'} with prompt`}</Button>
+    {insertResult === 'inserted' && <Notice tone="success">The full prompt was entered in the chat. Review and send it there.</Notice>}
+    {insertResult && insertResult !== 'inserted' && <Notice tone="error">{insertResult === 'occupied' ? 'The chat already contains text. Your existing text was preserved.' : insertResult === 'missing' ? 'The chat message box was not found. Sign in if needed.' : 'The chat did not accept the full prompt.'} Copy the prompt below and paste it into the chat.</Notice>}
     {promptText && <details className="text-xs"><summary className="cursor-pointer font-medium">Show or copy prompt</summary><Textarea rows={8} className="mt-2" value={promptText} readOnly /><Button className="mt-2" variant="secondary" onClick={() => void navigator.clipboard.writeText(promptText).catch(() => setError('Select and copy the prompt text above.'))}>Copy prompt</Button></details>}
     <label className="block text-xs font-medium">Draft from the LLM<Textarea rows={7} value={draft} onChange={e => { const value = e.target.value; setDraft(value); setDone(false); void browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { applicationId, draft: value, promptText, destination: selectedDestination, source, jobDescription, hasTextDestination, expanded: true } satisfies CoverLetterFlow }); }} placeholder="Paste the finished cover letter here for review" /></label>
     <Button disabled={busy || !draft.trim() || (selectedDestination === 'application' && !hasTextDestination) || (selectedDestination === 'document' && !hasDocumentDestination)} onClick={() => void approve()}>{busy ? 'Adding…' : selectedDestination === 'application' ? 'Fill cover-letter text box' : 'Approve and replace body in Google Doc'}</Button>

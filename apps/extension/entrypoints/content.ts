@@ -343,8 +343,8 @@ export default defineContentScript({
             const info = adapter.jobInfo(document);
             const description = info.description || ((await adapter.fetchDescription?.(document).catch(() => '')) ?? '');
             let details = readJobDetails(document, description, info.role, info.location);
-            if (info.remote && !(details.location && details.workMode && details.pay)) {
-              const remote = await sendToBackground('jobDetails', info.remote).catch(() => null);
+            if (info.remote && info.remote.platform !== 'greenhouse' && !(details.location && details.workMode && details.pay)) {
+              const remote = await sendToBackground('jobDetails', { ...info.remote, platform: info.remote.platform }).catch(() => null);
               details = { location: details.location || remote?.location || '', workMode: details.workMode || remote?.workMode || '', pay: details.pay || remote?.pay || '' };
             }
             sendResponse({ ok: true, company: info.company, role: info.role, ...details });

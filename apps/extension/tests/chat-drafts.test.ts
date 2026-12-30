@@ -183,6 +183,18 @@ describe('putting the prompt in a chat message box', () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
+  it('checks the job description and reference as well as the beginning of the prompt', async () => {
+    document.body.innerHTML = '<div id="prompt-textarea" contenteditable="true" role="textbox"></div>';
+    const box = shown(document.querySelector('#prompt-textarea')!) as HTMLElement;
+    Object.defineProperty(box, 'innerText', { get: () => box.textContent ?? '', configurable: true });
+    const full = 'Write a cover letter. '.repeat(5) + '\nJob description: Build fictional tools.\nReference: Dear hiring manager.';
+    box.addEventListener('paste', e => { box.textContent = full.slice(0, 80); e.preventDefault(); });
+    const exec = vi.fn(() => false);
+    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
+    expect(await insertPrompt(full, composerSelectors(CHAT_PROVIDERS.chatgpt), 50)).toBe('rejected');
+    expect(exec).toHaveBeenCalledWith('insertText', false, full);
+  });
+
   it('leaves text the person already typed alone', async () => {
     document.body.innerHTML = '<textarea name="prompt">Half-written question</textarea>';
     const box = shown(document.querySelector('textarea')!) as HTMLTextAreaElement;
@@ -262,10 +274,10 @@ describe('several free responses in one prompt', () => {
 
 describe('Need review list and refreshed pages', () => {
   const f = (token: string, status: FieldFeedback['status'], required: boolean, source: FieldFeedback['source'] = 'none'): FieldFeedback => ({ token, label: token, required, status, source, reason: '' });
-  it('lists unanswered and unverifiable questions, required gaps first, without answered or AI-drafted ones', () => {
+  it('lists unanswered and unverifiable questions in application order, excluding answered and AI-drafted ones', () => {
     const fieldFeedback = [f('optional', 'optional', false), f('typed', 'entered', true, 'page'), f('ai', 'review', true, 'ai'),
       f('widget', 'review', false, 'profile'), f('required', 'missing', true), f('done', 'verified', true, 'profile')];
-    expect(needReviewFields({ fieldFeedback }).map(x => x.token)).toEqual(['required', 'widget', 'optional']);
+    expect(needReviewFields({ fieldFeedback }).map(x => x.token)).toEqual(['optional', 'widget', 'required']);
     // Only required questions are counted; optional ones stay in the list.
     expect(needReviewCount({ fieldFeedback, missingCount: 1 })).toBe(1);
   });

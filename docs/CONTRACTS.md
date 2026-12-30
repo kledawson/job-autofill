@@ -1,5 +1,13 @@
 # Shared contracts
 
+## Transcript files
+
+Documents may contain multiple transcript PDFs with an undergraduate or graduate level.
+Fill contexts and queue snapshots include the files with their levels. A field naming a level
+receives a file only when exactly one file has that level. Unqualified fields receive a file
+only when there is a single possible file. Existing transcripts without a level can be assigned
+one in Documents. No level is inferred from the file name.
+
 These are initial design constraints. The first schema/message PR must turn them into validated TypeScript/Zod contracts before feature branches depend on them.
 
 ## Applicant profile
@@ -330,9 +338,9 @@ Queue schemaVersion 1 adds optional mode (batch/continuous), autoDetectSubmissio
 
 queueAction adds review: a trusted extension request stops and awaits the owned writer before declaring review. The content reviewNow request is bound to that run; capture tokens/explicit confirmation remain required. Read-only observation preserves tokens only for a single exact field-signature replacement.
 
-submissionIntent, submissionContext, submissionBlocked and submissionConfirmed accept only permitted content senders. The older queue-prefixed messages remain compatibility aliases. Intent binds to a review application/run/frame, its session marker and a supported same-job Greenhouse/Lever/Ashby route. Queue detection also requires its opt-in and owned review tab. Confirmation requires recent intent; the worker re-probes checkSubmission in the owned frame and verifies the actual tab URL. No applicant answers or submit controls cross this interface. Unsupported/ambiguous results stay manual.
+submissionIntent, submissionContext, submissionBlocked and submissionConfirmed accept only permitted content senders. The older queue-prefixed messages remain compatibility aliases. Intent binds to a review application/run/frame, its session marker and a supported same-job Greenhouse/Lever/Ashby route. Queue completion also requires its opt-in and owned review tab. Automatic Sheets tracking may independently use verified confirmation on an owned review tab without closing it. Confirmation requires recent intent; the worker re-probes checkSubmission in the owned frame and verifies the actual tab URL. No applicant answers or submit controls cross this interface. Unsupported/ambiguous results stay manual.
 
-Application records add optional submitIntentAt, submissionIssue (validation), submissionSource (user or a supported platform confirmation), and sheetSyncPending. Old records remain valid; no IndexedDB index/version migration is needed for these optional properties. Duplicate completion preserves the original timestamp/source. A new fill clears old intent/issues. Browser-session markers are not durable ownership across browser restarts.
+Application records add optional submitIntentAt, submissionIssue (validation), submissionSource (user or a supported platform confirmation), sheetConfirmedAt, and sheetSyncPending. Automatic Sheets writes require verified success and the autoAddToSheet preference. Submit intent alone never schedules a write. Old records remain valid; no IndexedDB index/version migration is needed for these optional properties. Duplicate completion preserves the original timestamp/source. A new fill clears old intent/issues. Browser-session markers are not durable ownership across browser restarts.
 
 markSubmitted, retrySheet and closeSubmittedTab require trusted extension pages and positive integer application IDs. Manual confirmation also settles its current queue item when applicable. retrySheet never changes application status/date or closes a tab. Explicit standalone closure requires Submitted status, the current session/run marker and a supported same-job URL. Queue closure retains its owned-tab checks. Existing nonempty sheets require a Job Posting URL header for retry deduplication; canonical posting identity is checked before writing only blank cells. Pending sync survives worker interruption and does not block queue capacity. No new permissions, dependency or export format is introduced.
 

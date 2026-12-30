@@ -258,11 +258,11 @@ subscriptions ignore unrelated queue/layout status changes.
 
 ## Shared submission confirmation
 
-Workflow increment 5 shares `submission-worker.ts` between standalone and queued fills. Content records only trusted user submit/click intent, never fires a Submit action. Supported Greenhouse, Lever and Ashby headings/statuses require the application form to be gone, no visible validation errors, the same origin/company/job route, a recent persisted intent, the live attempt/frame and a browser-session marker. The worker re-probes evidence in that frame and rechecks the actual tab. Queue detection additionally requires its opt-in and queue ownership. Native or visible form errors clear intent and show an attention message. Unfamiliar confirmations remain manual.
+Workflow increment 5 shares `submission-worker.ts` between standalone and queued fills. Content records only trusted user submit/click intent, never fires a Submit action. Supported Greenhouse, Lever and Ashby headings/statuses require the application form to be gone, no visible validation errors, the same origin/company/job route, a recent persisted intent, the live attempt/frame and a browser-session marker. The worker re-probes evidence in that frame and rechecks the actual tab. Queue completion requires its opt-in and queue ownership. Automatic Sheets tracking can independently use verified confirmation while keeping the queue tab open. Native or visible form errors clear intent and show an attention message. Unfamiliar confirmations remain manual.
 
 `submission-state.ts` builds the same idempotent local update for user and detected confirmation, preserving the first submission date/source. Queue outcomes commit with queue state before owned-tab closure/replacement. Standalone tabs stay open and offer an explicit, session/URL-guarded close action. Manual confirmation remains available on a tracked tab after extraction or confirmation navigation fails. A worker restart preserves intent; browser-session changes invalidate automatic detection/closure.
 
-Sheets starts independently after the local outcome, including when tab closure fails. Pending sync intent persists on the application and is retried on worker startup; failures stay Submitted and offer Retry sheet sync in history. One worker serializes all sheet writes so different applications cannot choose the same empty row concurrently. A Job Posting URL column is required for existing sheets; a retry checks canonical job identity before filling only blank cells. Fetches have a twenty-second bound. Google OAuth, network interruption and external sheet edits remain external failure modes; no live Google account test is implied by synthetic API tests.
+Automatic Sheets tracking is opt-in and starts only after verified success on Greenhouse, Lever or Ashby. Submit intent alone never schedules a write. If confirmation is unavailable, the user can add the application manually. Sheets sync runs independently, including when tab closure fails. Pending sync intent persists on the application and is retried on worker startup; failures stay Submitted and offer Retry sheet sync in history. One worker serializes all sheet writes so different applications cannot choose the same empty row concurrently. A Job Posting URL column is required for existing sheets; a retry checks canonical job identity before filling only blank cells. Fetches have a twenty-second bound. Google OAuth, network interruption and external sheet edits remain external failure modes; no live Google account test is implied by synthetic API tests.
 
 Stop autofill & review disconnects/cancels and awaits the old writer before entering a capture-capable read-only session. It does not revoke the existing confirmed Memory flow or run a second fill.
 
@@ -326,3 +326,13 @@ writes only that still-empty field (trimmed at a sentence to the field limit), m
 review, returns focus to the application and shows the field. A typed answer is never replaced.
 
 Application details can be edited in the sidebar. Explicit edits to position, company and location are retained across subsequent fills and tracking updates.
+
+## Application review and posting context
+
+Review feedback follows the live form's document order, including optional questions.
+Greenhouse descriptions are read from structured posting data or description blocks.
+When those are unavailable, the extension requests the public posting content from
+boards-api.greenhouse.io using the board token and job ID in the application URL.
+The additional host permission supports that request. Collected text is included in
+the user-reviewed cover-letter prompt. School selectors search punctuation variants
+and select only an unambiguous equivalent institution and campus.

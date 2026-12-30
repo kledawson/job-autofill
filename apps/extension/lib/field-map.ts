@@ -36,6 +36,7 @@ const DESCRIPTIONS: Partial<Record<ProfileKey, string>> = {
   gradDate: 'graduation date',
   eduStartYear: 'year started school',
   eduEndYear: 'graduation year',
+  recentGraduationYear: 'graduation year of the most recent degree',
   authorized: 'legally authorized to work in the US (yes/no)',
   sponsorship: 'will require visa sponsorship (yes/no)',
   usCitizen: 'is a US citizen (yes/no)',

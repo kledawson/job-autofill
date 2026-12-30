@@ -181,8 +181,12 @@ export function emptyProfile(): Profile {
   };
 }
 
+export type TranscriptLevel = 'undergraduate' | 'graduate';
+export type FileKind = 'resume' | 'coverLetter' | 'transcript' | `transcript:${string}`;
 export interface StoredFile {
-  kind: 'resume' | 'coverLetter' | 'transcript';
+  kind: FileKind;
+  /** Legacy transcripts have no level until the user assigns one. */
+  transcriptLevel?: TranscriptLevel;
   name: string;
   type: string;
   blob: Blob;
@@ -225,6 +229,8 @@ export interface Application {
   submitIntentAt?: number;
   submissionIssue?: 'validation';
   submissionSource?: 'user' | import('./submission-confirmation').SubmissionEvidence;
+  /** Time a site confirmation was verified before a queued application was closed. */
+  sheetConfirmedAt?: number;
   sheetSyncPending?: boolean;
   aiAnswers: number;
   filledCount: number;
@@ -275,6 +281,7 @@ export interface Settings {
   /** Who writes free responses: the Gemini API, or a chat website where the person sends each prompt. */
   answerSource: import('./chat-providers').AnswerSource;
   promptTemplate: string;
+  autoAddToSheet: boolean;
   sheetId: string;
   sheetUrl: string;
   sheetTabId?: number | null;

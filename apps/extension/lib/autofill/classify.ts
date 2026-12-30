@@ -60,6 +60,7 @@ export type ProfileKey =
   | 'eduStartYear'
   | 'eduEndMonth'
   | 'eduEndYear'
+  | 'recentGraduationYear'
   | 'gradDate'
   /** "Are you graduating ... in 2027?": compared with the saved graduation date. */
   | 'graduatingIn'
@@ -271,7 +272,12 @@ export function classifyField(field: ScannedField, adapterKeys: AdapterKeys = {}
     if (k && adapterKeys[k]) return { kind: 'profile', key: adapterKeys[k], source: 'adapter', ...(index !== undefined ? { index } : {}) };
   }
 
-  const label = field.label.toLowerCase();
+  const label = field.label.toLowerCase().replace(/current\s*\(or (most recent|previous|last|former)\)/g, 'current or $1');
+
+  // This asks for a year, even though the label also contains "degree".
+  if (/\b(?:what|which) year\b.*\bgraduat\w*\b.*\b(?:most recent|latest) degree\b/.test(label)) {
+    return { kind: 'profile', key: 'recentGraduationYear', source: 'rule' };
+  }
 
   // Generic "URL" boxes under a Websites heading; specific ones ("LinkedIn URL" under Lever's "Links") use the rules below.
   if (field.section?.kind === 'website' && field.kind === 'text' && /^(url|website|web ?address|link|website url)\b/.test(label)) return { kind: 'profile', key: 'link', source: 'rule', index: field.section.index };

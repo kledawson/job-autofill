@@ -156,7 +156,7 @@ export default function SidePanel() {
         if (existing?.applicationId !== current.id) {
           return browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { applicationId: current.id, draft: '', promptText: '', jobDescription: current.jobDescription, expanded: true } });
         }
-        return browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { ...existing, expanded: true } });
+        return browser.storage.session.set({ [COVER_LETTER_FLOW_KEY]: { ...existing, jobDescription: (existing as { jobDescription?: string }).jobDescription || current.jobDescription, expanded: true } });
       }).catch(() => undefined);
     }
     requestAnimationFrame(() => document.getElementById('cover-letter-draft')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
@@ -348,6 +348,12 @@ export default function SidePanel() {
                     <span className="text-slate-500">{a.presetName ? a.presetName + ' · ' : ''}{when(a.filledAt)}</span>
                   </div>
                   {a.sheetSyncPending && <p role="status" className="text-xs text-slate-500">Updating sheet…</p>}
+                  {a.status === 'Submitted' && !a.sheetRow && !a.sheetSyncPending && !a.sheetError && settings?.sheetUrl && (
+                    <button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={async () => {
+                      const res = await sendToBackground('retrySheet', { applicationId: a.id! });
+                      if (!res.ok) setError(res.error);
+                    }}>Add to spreadsheet</button>
+                  )}
                   {a.sheetError && <div className="text-xs text-amber-700"><p>Submitted · Sheet sync needs retry: {a.sheetError}</p><button className="font-medium underline" onClick={async () => { const res = await sendToBackground('retrySheet', { applicationId: a.id! }); if (!res.ok) setError(res.error); }}>Retry sheet sync</button></div>}
                 </div>
                 <StatusPill status={a.status} />
@@ -435,10 +441,12 @@ function ApplicationSummary({ app, pageStatus, sheetUrl, queueItem, queueEntry, 
       {!workflow.writing && app.resumeName && <p className="text-xs text-slate-500">Resume: {app.resumeName}</p>}
 
       {app.submissionIssue === 'validation' && <Notice tone="warn">Submission needs attention. Fix the website’s missing or invalid answers, then submit again. This application has stayed open.</Notice>}
+      {workflow.canConfirmSubmission && app.sheetSyncPending && <p role="status" className="text-xs text-slate-600">Adding to spreadsheet…</p>}
+      {workflow.canConfirmSubmission && app.sheetRow && <Notice tone="success">Application added to spreadsheet.</Notice>}
       {workflow.canConfirmSubmission && (
         <>
           {queueEntry?.autoDetectSubmission && ['greenhouse', 'lever', 'ashby'].includes(app.platform) && <p className="text-xs text-slate-500">Save Memories before submitting on the website. Recognized success confirmations close this tab; use Submitted below if detection misses it.</p>}
-          <Button
+          {(!app.sheetRow || queueEntry) && <Button
             className="w-full" disabled={busy}
             onClick={async () => {
               setBusy(true); setError('');
@@ -449,16 +457,35 @@ function ApplicationSummary({ app, pageStatus, sheetUrl, queueItem, queueEntry, 
               catch { setError('Could not confirm submission. Try again.'); } finally { setBusy(false); }
             }}
           >
-            {busy ? 'Confirming…' : queueEntry ? 'Submitted — close tab' : 'Add applied position to spreadsheet'}
-          </Button>
+            {busy ? 'Confirming…' : queueEntry ? 'Submitted — close tab' : app.sheetRow ? 'Confirm submission' : 'Add applied position to spreadsheet'}
+          </Button>}
+          {app.sheetRow && !queueEntry && <button type="button" className="text-xs text-indigo-700 underline" disabled={busy}
+            onClick={async () => {
+              setBusy(true); setError('');
+              try {
+                const res = await sendToBackground('markSubmitted', { applicationId: app.id! });
+                if (!res.ok) setError(res.error);
+              } catch { setError('Could not confirm submission. Try again.'); }
+              finally { setBusy(false); }
+            }}>Confirm submission in tracker</button>}
         </>
       )}
       {workflow.writing && <p className="text-xs text-slate-500">Known answers fill first. Optional AI responses may take longer.</p>}
       {workflow.phase === 'blocked' && queueItem?.note && <Notice tone="warn">{queueItem.note} Use the queue's Retry autofill action to continue.</Notice>}
+      {app.status === 'Submitted' && !app.sheetRow && !app.sheetSyncPending && !app.sheetError && sheetUrl && (
+        <Button variant="secondary" className="w-full" disabled={busy} onClick={async () => {
+          setBusy(true); setError('');
+          try {
+            const res = await sendToBackground('retrySheet', { applicationId: app.id! });
+            if (!res.ok) setError(res.error);
+          } catch { setError('Could not add the application to the sheet.'); }
+          finally { setBusy(false); }
+        }}> {busy ? 'Adding to spreadsheet…' : 'Add applied position to spreadsheet'} </Button>
+      )}
       {app.sheetSyncPending && <p role="status" className="text-xs text-slate-600">Submitted · Updating your sheet…</p>}
       {app.status === 'Submitted' && app.sheetRow && sheetUrl && (
         <Notice tone="success">
-          Added to your sheet (row {app.sheetRow}).{' '}
+          Application added to spreadsheet (row {app.sheetRow}).{' '}
           <a className="underline" href={`${sheetUrl}#range=A${app.sheetRow}`} target="_blank" rel="noreferrer">
             Open sheet
           </a>
@@ -467,7 +494,7 @@ function ApplicationSummary({ app, pageStatus, sheetUrl, queueItem, queueEntry, 
       {app.sheetError && (
         <>
           <Notice tone="warn">Sheet not updated: {app.sheetError}</Notice>
-          {app.status === 'Submitted' && (
+          {(app.status === 'Submitted' || app.sheetConfirmedAt) && (
             <Button
               variant="secondary"
               className="w-full"

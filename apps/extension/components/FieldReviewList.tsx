@@ -1,5 +1,5 @@
 import type { Application } from '@/lib/types';
-import { feedbackPriority, FIELD_STATUS_LABELS, type FieldFeedback } from '@/lib/field-feedback';
+import { FIELD_STATUS_LABELS, type FieldFeedback } from '@/lib/field-feedback';
 import type { ReviewField } from '@/lib/remembered-mappings';
 import { Button, cx } from './ui';
 
@@ -20,8 +20,7 @@ export function FieldReviewList({ app, disabled, capturing, onRemember, onShow }
     token: f.token, label: f.label, required: false, status: f.answered ? 'entered' : 'missing', source: f.answered ? 'page' : 'none',
     reason: f.reason || 'Answer on the page, then review and save it here.',
   });
-  const attention = feedback.filter(f => ['missing', 'review', 'optional'].includes(f.status) || byToken.has(f.token))
-    .sort((a, b) => (byToken.get(a.token)?.answered ? 3 : feedbackPriority(a)) - (byToken.get(b.token)?.answered ? 3 : feedbackPriority(b)));
+  const attention = feedback.filter(f => ['missing', 'review', 'optional'].includes(f.status) || byToken.has(f.token));
   const completed = feedback.filter(f => !attention.includes(f));
   function row(item: FieldFeedback) {
     const field = byToken.get(item.token);
@@ -37,7 +36,7 @@ export function FieldReviewList({ app, disabled, capturing, onRemember, onShow }
     </li>;
   }
   return <div className="space-y-2">
-    <p className="text-xs text-slate-500">Required gaps first, then answers to review. Green means a saved answer was verified; amber needs review; red needs attention; yellow is optional.</p>
+    <p className="text-xs text-slate-500">Questions appear in application order. Green means a saved answer was verified; amber needs review; red needs attention; yellow is optional.</p>
     <ul aria-label="Questions to review" className="mt-2 max-h-80 space-y-2 overflow-y-auto overscroll-contain pr-1">{attention.map(row)}
       {!app.fieldFeedback && app.missingLabels.filter((_, i) => !app.missingQuestions?.[i] || !fields.some(f => f.label === app.missingQuestions?.[i])).map((label, i) => <li key={`manual-${i}`} className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{label}<p className="mt-1">{app.reviewFields ? 'Complete this field on the page.' : 'Click Fill this page to refresh results and enable field review.'}</p></li>)}
     </ul>

@@ -1,6 +1,6 @@
 import type { Application } from './types';
 import type { QueueItem } from './application-queue';
-import { feedbackPriority, type FieldFeedback } from './field-feedback';
+import type { FieldFeedback } from './field-feedback';
 
 export type WorkflowPhase = 'idle' | 'waiting' | 'opening' | 'filling' | 'login' | 'account' | 'verification' | 'navigation' | 'blocked' | 'needs-answers' | 'review' | 'submitted' | 'abandoned';
 
@@ -50,10 +50,9 @@ export function needReviewCount(app: Pick<Application, 'fieldFeedback' | 'missin
   return needReviewFields(app).filter(f => f.required && f.status !== 'optional').length;
 }
 
-/** Questions listed under the counts: required gaps first, then unverifiable answers, then optional questions. */
+/** Questions listed under the counts in application order. */
 export function needReviewFields(app: Pick<Application, 'fieldFeedback'>): FieldFeedback[] {
-  return (app.fieldFeedback ?? []).filter(f => f.status === 'missing' || f.status === 'optional' || (f.status === 'review' && f.source !== 'ai'))
-    .sort((a, b) => feedbackPriority(a) - feedbackPriority(b));
+  return (app.fieldFeedback ?? []).filter(f => f.status === 'missing' || f.status === 'optional' || (f.status === 'review' && f.source !== 'ai'));
 }
 
 /** Whether the side panel shows this application's fill results: not after its page was reloaded and cleared. */

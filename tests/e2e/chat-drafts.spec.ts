@@ -151,8 +151,8 @@ test('Need review lists questions, shows each on the page and drops answered one
   const rows = needs().getByRole('listitem');
   await expect(rows).toHaveCount(4);
   await expect(rows.first()).toContainText('Fictional reference code');
-  await expect(rows.last()).toContainText('Fictional favorite color');
-  await expect(rows.last()).toHaveClass(/bg-yellow-50/);
+  await expect(rows.nth(1)).toContainText('Fictional favorite color');
+  await expect(rows.nth(1)).toHaveClass(/bg-yellow-50/);
   await expect(job.locator('#color')).toHaveAttribute('data-jaf-state', 'optional');
   await expect(job.locator('#reference')).toHaveAttribute('data-jaf-state', 'missing');
   // Clicking a question shows it on the application.

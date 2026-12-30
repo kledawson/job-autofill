@@ -15,6 +15,16 @@ function webUrl(raw: string, base?: string): URL | null {
   }
 }
 
+/** Extract the public board token and job ID from a Greenhouse posting URL. */
+export function greenhousePostingTarget(raw: string): { platform: 'greenhouse'; org: string; jobId: string } | null {
+  const url = webUrl(raw);
+  if (!url || !/(^|\.)greenhouse\.io$/i.test(url.hostname)) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  const org = url.searchParams.get('for') || (parts[0] !== 'embed' ? parts[0] : '') || '';
+  const jobId = url.searchParams.get('token') || (parts[1] === 'jobs' ? parts[2] : '') || '';
+  return /^[-a-z0-9_]+$/i.test(org) && /^\d+$/.test(jobId) ? { platform: 'greenhouse', org, jobId } : null;
+}
+
 /**
  * The posting's address: a same-site "View job description" style link on the page, otherwise the posting the
  * form's own address points to (Lever /apply, Ashby /application, Workday steps, company /apply routes), otherwise
@@ -36,16 +46,16 @@ export function findPostingLink(doc: Document, pageUrl: string): string {
 
 const DESCRIPTION_SELECTORS = '[itemprop="description"], .job__description, [data-qa="job-description"], .posting-page .section-wrapper .content, ' +
   '[class*="descriptionText"], .ashby-job-posting-description, [data-automation-id="jobPostingDescription"], ' +
-  '[class*="job-description" i], [class*="jobDescription" i], [id*="job-description" i], [id*="jobDescription" i], main';
+  '[class*="job-description" i], [class*="jobDescription" i], [id*="job-description" i], [id*="jobDescription" i], .job-post-content';
 
 /** The description in a fetched posting page: its schema.org JobPosting, else the usual description blocks. */
-export function readPostingDescription(doc: Document): string {
+export function readPostingDescription(doc: Document, allowMain = true): string {
   const data = findJobPosting(doc);
   const fromData = typeof data?.description === 'string'
     ? new DOMParser().parseFromString(data.description, 'text/html').body.textContent ?? '' : '';
-  const block = doc.querySelector<HTMLElement>(DESCRIPTION_SELECTORS);
+  const block = doc.querySelector<HTMLElement>(DESCRIPTION_SELECTORS) ?? (allowMain ? doc.querySelector<HTMLElement>('main') : null);
   const text = fromData.trim() || (block?.textContent ?? '');
-  return text.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, 8000);
+  return text.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, 20000);
 }
 
 /**

@@ -83,6 +83,48 @@ export function similarity(want: string, option: string): number {
 
 export const MATCH_THRESHOLD = 0.5;
 
+/** Match a year to an exact year or a single inclusive year range. */
+export function bestYearOption(candidates: string[], options: string[]): number {
+  const year = candidates.map(c => /^\d{4}$/.test(c.trim()) ? Number(c.trim()) : NaN).find(Number.isFinite);
+  if (year === undefined) return -1;
+  const exact = options.map((option, index) => ({ option, index }))
+    .filter(({ option }) => option.trim() === String(year));
+  if (exact.length) return exact.length === 1 ? exact[0]!.index : -1;
+  const ranges = options.map((option, index) => ({ option, index }))
+    .filter(({ option }) => {
+      const range = /^\s*(\d{4})\s*(?:[-–—]|to|through)\s*(\d{4})\s*$/i.exec(option);
+      return range && Number(range[1]) <= year && year <= Number(range[2]);
+    });
+  return ranges.length === 1 ? ranges[0]!.index : -1;
+}
+
+/** Normalize common campus spellings while keeping the full institution and campus. */
+export function schoolNameKey(name: string): string {
+  return normalize(name).replace(/^the /, '').replace(/^u c (?=\w)/, 'university of california ')
+    .replace(/^uc (?=\w)/, 'university of california ').replace(/\s+/g, ' ').trim();
+}
+
+/** Select only a unique equivalent school, including punctuation and UC campus abbreviations. */
+export function bestSchoolOption(candidates: string[], options: string[]): number {
+  for (const candidate of candidates) {
+    const literal = options.map((option, index) => ({ option, index }))
+      .filter(({ option }) => !isPlaceholderOption(option) && normalize(option) === normalize(candidate));
+    if (literal.length) return literal.length === 1 ? literal[0]!.index : -1;
+    const key = schoolNameKey(candidate);
+    const matches = options.map((option, index) => ({ option, index }))
+      .filter(({ option }) => !isPlaceholderOption(option) && schoolNameKey(option) === key);
+    if (matches.length) return matches.length === 1 ? matches[0]!.index : -1;
+  }
+  return -1;
+}
+
+export function schoolSearchQueries(name: string): string[] {
+  const clean = name.replace(/[,–—-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const campus = name.match(/(?:,|\s[-–—]\s)\s*(.+)$/)?.[1]?.trim();
+  const hyphen = name.replace(/,\s*/g, ' - ');
+  return [...new Set([name, hyphen, clean, ...(campus ? [campus] : [])].filter(Boolean))];
+}
+
 /**
  * Index of the option that best matches any of the candidate values (earlier candidates win ties),
  * or -1 when nothing is close enough. Guessing is worse than leaving a field for the user.
